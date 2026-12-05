@@ -87,7 +87,7 @@
                 &out OUT_USB      &out OUT_BLE      &out OUT_TOG      &trans
                 &rgb_ug RGB_TOG   &rgb_ug RGB_EFF   &rgb_ug RGB_HUI   &rgb_ug RGB_HUD
                 &rgb_ug RGB_SAI   &rgb_ug RGB_SAD   &ind_bat          &trans
-                &trans            &trans            &trans            &trans
+                &trans            &trans
 
                 /* Tab Q W E R 5 7 U I O P [ ] \ End */
                 &trans &trans &trans &trans
@@ -95,22 +95,23 @@
                 &trans &trans &trans &trans
                 &trans &trans &trans
 
-                /* LCtrl A S D F 6 Y K L ; ' Enter Up */
+                /* LCtrl A S D F 6 Y K L ; ' Enter Up(brightness +) */
                 &trans &trans &trans &trans
                 &trans &trans &trans &trans
                 &trans &trans &trans &trans
-                &trans &trans &trans
+                &rgb_ug RGB_BRI
 
-                /* LShift Z X C V T H J M , . / RShift Down */
+                /* LShift Z X C V T H J M , . / RShift Down(brightness -) */
                 &trans &trans &trans &trans
                 &trans &trans &trans &trans
                 &trans &trans &trans &trans
-                &trans &trans
+                &trans &rgb_ug RGB_BRD
 
-                /* LCtrl LGui LAlt LSpace G Y B N RSpace Fn1 Fn2 Left Right */
+                /* Enter LGui LAlt LSpace G Y B N RSpace Fn1 Fn2 Left Right */
                 &trans &trans &trans &trans
                 &trans &trans &trans &trans
-                &trans &trans &trans
+                &trans &trans &trans &trans
+                &trans
             >;
 
             sensor-bindings = <&rgb_encoder>;
