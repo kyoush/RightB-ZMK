@@ -1,0 +1,8 @@
+config RIGHTB_PTAG
+    bool "Name tags for Bluetooth profiles (edit with the keyboard itself)"
+    default y
+
+config RIGHTB_PTAG_DISPLAY
+    bool "Show the profile name on the OLED (custom status screen)"
+    default y if ZMK_DISPLAY_STATUS_SCREEN_CUSTOM
+    depends on RIGHTB_PTAG && ZMK_DISPLAY

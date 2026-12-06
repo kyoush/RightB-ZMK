@@ -8,6 +8,9 @@
 #include <dt-bindings/zmk/outputs.h>
 #include <dt-bindings/zmk/rgb.h>
 
+/* Parameter of &ptk that starts editing the Bluetooth profile name (see include/ptag.h). */
+#define PTAG_EDIT 0x000F0001
+
 / {
     // Define a default keymap here.
     // See https://zmk.dev/docs/development/hardware-integration/new-shield#default-keymap.
@@ -17,6 +20,13 @@
             compatible = "zmk,behavior-sensor-rotate";
             #sensor-binding-cells = <0>;
             bindings = <&rgb_ug RGB_BRD>, <&rgb_ug RGB_BRI>;
+        };
+
+        /* Key of the Bluetooth profile name editor. edit-layer = layer id of "Name". */
+        ptk: ptag_key {
+            compatible = "rightb,behavior-ptag-key";
+            #binding-cells = <1>;
+            edit-layer = <2>;
         };
 
         soft_off_hold: soft_off_hold {
@@ -89,8 +99,8 @@
                 &rgb_ug RGB_SAI   &rgb_ug RGB_SAD   &ind_bat          &trans
                 &trans            &trans
 
-                /* Tab Q W E R 5 7 U I O P [ ] \ End */
-                &trans &trans &trans &trans
+                /* Tab Q(profile name editor) W E R 5 7 U I O P [ ] \ End */
+                &trans &ptk PTAG_EDIT &trans &trans
                 &trans &trans &trans &trans
                 &trans &trans &trans &trans
                 &trans &trans &trans
@@ -115,6 +125,50 @@
             >;
 
             sensor-bindings = <&rgb_encoder>;
+        };
+
+        name_layer {
+            display-name = "Name";
+
+            /* Same keys as Base, but every key goes to the profile name editor
+               (letters, digits, Space, -, . ; Shift for upper case; Enter = save, Esc = cancel). */
+            bindings = <
+                /* Esc F1 F2 F3 F4 F5 F8 F9 F10 F11 F12 PrtSc Delete Encoder */
+                &ptk ESC     &ptk F1      &ptk F2      &ptk F3
+                &ptk F4      &ptk F5      &ptk F8      &ptk F9
+                &ptk F10     &ptk F11     &ptk F12     &ptk PSCRN
+                &ptk DEL     &none
+
+                /* ` 1 2 3 4 F6 F7 8 9 0 - = Backspace Home */
+                &ptk GRAVE   &ptk N1      &ptk N2      &ptk N3
+                &ptk N4      &ptk F6      &ptk F7      &ptk N8
+                &ptk N9      &ptk N0      &ptk MINUS   &ptk EQUAL
+                &ptk BSPC    &ptk HOME
+
+                /* Tab Q W E R 5 7 U I O P [ ] \ End */
+                &ptk TAB     &ptk Q       &ptk W       &ptk E
+                &ptk R       &ptk N5      &ptk N7      &ptk U
+                &ptk I       &ptk O       &ptk P       &ptk LBKT
+                &ptk RBKT    &ptk BSLH    &ptk END
+
+                /* LCtrl A S D F 6 Y K L ; ' Enter Up */
+                &ptk LCTRL   &ptk A       &ptk S       &ptk D
+                &ptk F       &ptk N6      &ptk Y       &ptk K
+                &ptk L       &ptk SEMI    &ptk SQT     &ptk ENTER
+                &ptk UP
+
+                /* LShift Z X C V T H J M , . / RShift Down */
+                &ptk LSHFT   &ptk Z       &ptk X       &ptk C
+                &ptk V       &ptk T       &ptk H       &ptk J
+                &ptk M       &ptk COMMA   &ptk DOT     &ptk FSLH
+                &ptk RSHFT   &ptk DOWN
+
+                /* Enter LGui LAlt LSpace G Y B N RSpace Fn1 Fn2 Left Right */
+                &ptk ENTER   &ptk LGUI    &ptk LALT    &ptk SPACE
+                &ptk G       &ptk Y       &ptk B       &ptk N
+                &ptk SPACE   &none       &none
+                &ptk LEFT    &ptk RIGHT
+            >;
         };
 
         extra2 {

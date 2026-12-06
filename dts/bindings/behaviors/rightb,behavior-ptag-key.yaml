@@ -1,0 +1,13 @@
+# Key for the Bluetooth-profile name editor (rightb_oled).
+# One parameter: a HID keycode (A, N1, SPACE, ...) or PTAG_EDIT (start editing).
+description: Profile name editor key
+
+compatible: "rightb,behavior-ptag-key"
+
+include: one_param.yaml
+
+properties:
+  edit-layer:
+    type: int
+    required: true
+    description: Layer (id, as used by &to) that holds the &ptk keys while editing
