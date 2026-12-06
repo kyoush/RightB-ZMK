@@ -53,6 +53,7 @@ int ptag_adj_max(int item) {
         return 359;
     case PTAG_ADJ_SAT:
     case PTAG_ADJ_BRT:
+    case PTAG_ADJ_POWER: /* percent of the hold */
         return 100;
     default:
         return 255;

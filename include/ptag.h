@@ -26,6 +26,7 @@
 #define PTAG_CMD_BRT_ROT_DEC 0x000F001B     /* Fn1 + encoder: enter RGB brightness, then step */
 #define PTAG_CMD_BRT_ROT_INC 0x000F001C
 #define PTAG_CMD_ADJ_EXIT 0x000F001D        /* leave the adjust mode now */
+#define PTAG_CMD_POWER_OFF 0x000F0030 /* hold to power off (progress screen, then OLED and RGB off) */
 #define PTAG_CMD_OUT_BLE 0x000F0021  /* output: BLE (and tell the user if it is not connected) */
 
 enum ptag_adjust_item {
@@ -33,6 +34,7 @@ enum ptag_adjust_item {
     PTAG_ADJ_SAT,
     PTAG_ADJ_BRT,
     PTAG_ADJ_OLED,
+    PTAG_ADJ_POWER, /* not adjustable: the progress of the power-off hold, same screen */
     PTAG_ADJ_COUNT,
 };
 
@@ -41,6 +43,7 @@ struct ptag_adjust_view {
     int item; /* enum ptag_adjust_item */
     int value;
     int max;
+    bool power_done; /* PTAG_ADJ_POWER: the hold is complete */
 };
 
 /* Current OLED contrast (SSD1306 register value 0-255), restored from settings. */
@@ -48,6 +51,9 @@ uint8_t ptag_contrast(void);
 
 /* Set the OLED contrast; implemented by the widget (runs on the display work queue). */
 void ptag_apply_contrast(uint8_t value);
+
+/* Turn the OLED off and wait until it is (implemented by the widget). */
+void ptag_display_blank(void);
 
 /* Adjust mode state for the screen (implemented by ptag.c). */
 void ptag_adjust_snapshot(struct ptag_adjust_view *view);

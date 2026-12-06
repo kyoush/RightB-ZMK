@@ -22,6 +22,7 @@
 #include <zmk/keymap.h>
 #include <zmk/ble.h>
 #include <zmk/endpoints.h>
+#include <zmk/pm.h>
 #if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW)
 #include <zmk/rgb_underglow.h>
 #endif
@@ -152,8 +153,92 @@ static int adj_value(int item) {
     return oled_contrast;
 }
 
+/* ---- Power off: hold the key for 3 s (progress on the adjust screen), then OLED and RGB off ---- */
+
+#define POWER_HOLD_MS 3000
+#define POWER_TICK_MS 50
+#define POWER_BYE_MS 700
+
+enum { PO_IDLE, PO_HOLDING, PO_DONE };
+static int po_state = PO_IDLE;
+static int64_t po_start;
+
+static void po_notify(void) {
+#if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
+    ptag_adjust_notify();
+#endif
+}
+
+static void po_off_cb(struct k_work *work) {
+#if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW)
+    zmk_rgb_underglow_off();
+#endif
+#if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
+    ptag_display_blank();
+#endif
+    zmk_pm_soft_off(); /* waits 100 ms first: the LED strip is cleared by then */
+}
+static K_WORK_DELAYABLE_DEFINE(po_off_work, po_off_cb);
+
+static void po_tick_cb(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(po_tick_work, po_tick_cb);
+
+static void po_tick_cb(struct k_work *work) {
+    k_mutex_lock(&ptag_lock, K_FOREVER);
+    if (po_state != PO_HOLDING) {
+        k_mutex_unlock(&ptag_lock);
+        return;
+    }
+    bool done = k_uptime_get() - po_start >= POWER_HOLD_MS;
+    if (done) {
+        po_state = PO_DONE;
+    }
+    k_mutex_unlock(&ptag_lock);
+    po_notify();
+    if (done) {
+        k_work_schedule(&po_off_work, K_MSEC(POWER_BYE_MS));
+    } else {
+        k_work_reschedule(&po_tick_work, K_MSEC(POWER_TICK_MS));
+    }
+}
+
+static void po_press(void) {
+    k_mutex_lock(&ptag_lock, K_FOREVER);
+    if (po_state == PO_IDLE) {
+        po_state = PO_HOLDING;
+        po_start = k_uptime_get();
+        k_work_reschedule(&po_tick_work, K_NO_WAIT);
+    }
+    k_mutex_unlock(&ptag_lock);
+}
+
+static void po_release(void) {
+    k_mutex_lock(&ptag_lock, K_FOREVER);
+    bool cancel = po_state == PO_HOLDING;
+    if (cancel) {
+        po_state = PO_IDLE;
+    }
+    k_mutex_unlock(&ptag_lock);
+    if (cancel) {
+        k_work_cancel_delayable(&po_tick_work);
+        po_notify();
+    }
+}
+
 void ptag_adjust_snapshot(struct ptag_adjust_view *view) {
     k_mutex_lock(&ptag_lock, K_FOREVER);
+    view->power_done = po_state == PO_DONE;
+    if (po_state != PO_IDLE) {
+        view->active = true;
+        view->item = PTAG_ADJ_POWER;
+        view->max = ptag_adj_max(PTAG_ADJ_POWER);
+        view->value = po_state == PO_DONE
+                          ? view->max
+                          : MIN(view->max, (int)((k_uptime_get() - po_start) * view->max /
+                                                 POWER_HOLD_MS));
+        k_mutex_unlock(&ptag_lock);
+        return;
+    }
     view->active = adj_item >= 0;
     view->item = adj_item >= 0 ? adj_item : 0;
     k_mutex_unlock(&ptag_lock);
@@ -373,6 +458,9 @@ static int ptk_pressed(struct zmk_behavior_binding *binding,
         k_work_cancel_delayable(&adj_timeout_work);
         adj_leave();
         return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_POWER_OFF:
+        po_press();
+        return ZMK_BEHAVIOR_OPAQUE;
     case PTAG_CMD_OUT_BLE:
         zmk_endpoint_set_preferred_transport(ZMK_TRANSPORT_BLE);
 #if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
@@ -426,6 +514,10 @@ static int ptk_pressed(struct zmk_behavior_binding *binding,
 
 static int ptk_released(struct zmk_behavior_binding *binding,
                         struct zmk_behavior_binding_event event) {
+    if (binding->param1 == PTAG_CMD_POWER_OFF) {
+        po_release();
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
     if (binding->param1 == PTAG_CMD_ADJ_COARSE_HOLD) {
         adj_coarse_held = false;
         return ZMK_BEHAVIOR_OPAQUE;

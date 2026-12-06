@@ -50,6 +50,21 @@ static void contrast_work_cb(struct k_work *work) {
 }
 K_WORK_DEFINE(contrast_work, contrast_work_cb);
 
+static K_SEM_DEFINE(blank_done, 0, 1);
+static void blank_work_cb(struct k_work *work) {
+    display_blanking_on(oled_dev);
+    k_sem_give(&blank_done);
+}
+K_WORK_DEFINE(blank_work, blank_work_cb);
+
+void ptag_display_blank(void) {
+    if (zmk_display_is_initialized()) {
+        k_sem_reset(&blank_done);
+        k_work_submit_to_queue(zmk_display_work_q(), &blank_work);
+        k_sem_take(&blank_done, K_MSEC(300));
+    }
+}
+
 void ptag_apply_contrast(uint8_t value) {
     pending_contrast = value;
     if (zmk_display_is_initialized()) {
@@ -72,6 +87,7 @@ static lv_obj_t *adj_cont;
 static lv_obj_t *adj_title;
 static lv_obj_t *adj_value;
 static lv_obj_t *adj_meter;
+static lv_obj_t *adj_hint;
 LV_DRAW_BUF_DEFINE_STATIC(meter_buf, ADJ_W, METER_H, LV_COLOR_FORMAT_I1);
 
 static const char *const adj_titles[PTAG_ADJ_COUNT] = {
@@ -79,6 +95,7 @@ static const char *const adj_titles[PTAG_ADJ_COUNT] = {
     [PTAG_ADJ_SAT] = "RGB saturation",
     [PTAG_ADJ_BRT] = "RGB brightness",
     [PTAG_ADJ_OLED] = "OLED brightness",
+    [PTAG_ADJ_POWER] = "Power off",
 };
 
 /* Write a pixel of a 1-bit canvas straight into its buffer. lv_canvas_set_px() would mark the
@@ -139,9 +156,15 @@ static void adjust_work_cb(struct k_work *work) {
         lv_obj_add_flag(adj_cont, LV_OBJ_FLAG_HIDDEN);
         return;
     }
-    char buf[24];
-    lv_label_set_text(adj_title, adj_titles[v.item]);
-    snprintf(buf, sizeof(buf), "%d/%d", v.value, v.max);
+    char buf[24] = "";
+    if (v.item == PTAG_ADJ_POWER) {
+        lv_label_set_text(adj_title, v.power_done ? "Power off..." : "Power off");
+        lv_label_set_text(adj_hint, v.power_done ? "bye" : "keep holding");
+    } else {
+        lv_label_set_text(adj_title, adj_titles[v.item]);
+        lv_label_set_text(adj_hint, "rotate encoder");
+        snprintf(buf, sizeof(buf), "%d/%d", v.value, v.max);
+    }
     lv_label_set_text(adj_value, buf);
     meter_draw(v.value, v.max);
     lv_obj_clear_flag(adj_cont, LV_OBJ_FLAG_HIDDEN);
@@ -194,8 +217,8 @@ static void adjust_screens_init(lv_obj_t *parent, lv_obj_t *text_ref) {
     adj_title = make_label(adj_cont, &terminus_12, 1);
     adj_value = make_label(adj_cont, &terminus_16b, 17);
     adj_meter = make_canvas(adj_cont, &meter_buf, METER_Y, fg32);
-    lv_obj_t *hint = make_label(adj_cont, &xmisc_5x7, 53);
-    lv_label_set_text(hint, "rotate encoder");
+    adj_hint = make_label(adj_cont, &xmisc_5x7, 53);
+    lv_label_set_text(adj_hint, "rotate encoder");
 }
 
 static lv_obj_t *top_tok[6]; /* USB, 1..5 */

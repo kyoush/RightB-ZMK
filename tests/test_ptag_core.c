@@ -96,6 +96,7 @@ static void test_adjust(void) {
     CHECK(ptag_adj_max(PTAG_ADJ_SAT) == 100);
     CHECK(ptag_adj_max(PTAG_ADJ_BRT) == 100);
     CHECK(ptag_adj_max(PTAG_ADJ_OLED) == 255);
+    CHECK(ptag_adj_max(PTAG_ADJ_POWER) == 100);
 
     CHECK(ptag_oled_step(100, 1, false) == 101);
     CHECK(ptag_oled_step(100, -1, false) == 99);
