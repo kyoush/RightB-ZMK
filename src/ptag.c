@@ -156,7 +156,7 @@ static int adj_value(int item) {
 /* ---- Power off: hold the key for 3 s (progress on the adjust screen), then OLED and RGB off ---- */
 
 #define POWER_HOLD_MS 3000
-#define POWER_TICK_MS 50
+#define POWER_TICK_MS 33
 #define POWER_BYE_MS 700
 
 enum { PO_IDLE, PO_HOLDING, PO_DONE };
