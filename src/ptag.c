@@ -64,8 +64,57 @@ void ptag_snapshot(struct ptag_view *view) {
     k_mutex_unlock(&ptag_lock);
 }
 
+/* OLED brightness: 8 steps of the SSD1306 contrast register, changed with Fn1 + Left/Right. */
+static const uint8_t contrast_levels[] = {0x08, 0x18, 0x30, 0x50, 0x70, 0x98, 0xC8, 0xFF};
+#define CONTRAST_LEVEL_COUNT ARRAY_SIZE(contrast_levels)
+#define CONTRAST_LEVEL_DEFAULT 4
+static uint8_t contrast_level = CONTRAST_LEVEL_DEFAULT;
+
+uint8_t ptag_contrast(void) {
+    return contrast_levels[contrast_level];
+}
+
+int ptag_brightness_step(int *total) {
+    *total = CONTRAST_LEVEL_COUNT;
+    return contrast_level + 1;
+}
+
+/* Writing flash on every key press would wear it out: save once, after the last change,
+ * with the same debounce ZMK uses for its other settings (CONFIG_ZMK_SETTINGS_SAVE_DEBOUNCE). */
+static void save_contrast_work_cb(struct k_work *work) {
+    uint8_t level = contrast_level;
+    int rc = settings_save_one("rightb_ptag/bri", &level, sizeof(level));
+    if (rc < 0) {
+        LOG_ERR("ptag: failed to save brightness (%d)", rc);
+    }
+}
+static K_WORK_DELAYABLE_DEFINE(save_contrast_work, save_contrast_work_cb);
+
+static void change_contrast(int delta) {
+    int next = (int)contrast_level + delta;
+    if (next < 0 || next >= (int)CONTRAST_LEVEL_COUNT) {
+        return;
+    }
+    contrast_level = next;
+    k_work_reschedule(&save_contrast_work, K_MSEC(CONFIG_ZMK_SETTINGS_SAVE_DEBOUNCE));
+#if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
+    ptag_apply_contrast(ptag_contrast());
+#endif
+}
+
 static int ptag_settings_set(const char *name, size_t len, settings_read_cb read_cb,
                              void *cb_arg) {
+    if (strcmp(name, "bri") == 0) {
+        uint8_t level = 0;
+        int rc = read_cb(cb_arg, &level, MIN(len, sizeof(level)));
+        if (rc < 0) {
+            return rc;
+        }
+        if (level < CONTRAST_LEVEL_COUNT) {
+            contrast_level = level;
+        }
+        return 0;
+    }
     if (name[0] < '0' || name[0] >= '0' + PTAG_MAX_PROFILES || name[1] != '\0') {
         return -ENOENT;
     }
@@ -150,6 +199,11 @@ static int ptk_pressed(struct zmk_behavior_binding *binding,
 #if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
         ptag_notify();
 #endif
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
+
+    if (param == PTAG_CMD_OLED_DOWN || param == PTAG_CMD_OLED_UP) {
+        change_contrast(param == PTAG_CMD_OLED_UP ? 1 : -1);
         return ZMK_BEHAVIOR_OPAQUE;
     }
 

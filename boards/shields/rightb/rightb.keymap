@@ -10,6 +10,9 @@
 
 /* Parameter of &ptk that starts editing the Bluetooth profile name (see include/ptag.h). */
 #define PTAG_EDIT 0x000F0001
+/* OLED darker / brighter: Fn1 + Left / Right. */
+#define PTAG_OLED_DOWN 0x000F0002
+#define PTAG_OLED_UP 0x000F0003
 
 / {
     // Define a default keymap here.
@@ -120,8 +123,8 @@
                 /* Enter LGui LAlt LSpace G Y B N RSpace Fn1 Fn2 Left Right */
                 &trans &trans &trans &trans
                 &trans &trans &trans &trans
-                &trans &trans &trans &trans
-                &trans
+                &trans &trans &trans &ptk PTAG_OLED_DOWN
+                &ptk PTAG_OLED_UP
             >;
 
             sensor-bindings = <&rgb_encoder>;

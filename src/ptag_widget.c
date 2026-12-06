@@ -9,6 +9,8 @@
 #include <string.h>
 
 #include <zephyr/kernel.h>
+#include <zephyr/device.h>
+#include <zephyr/drivers/display.h>
 #include <zephyr/logging/log.h>
 #include <lvgl.h>
 
@@ -26,6 +28,54 @@
 extern const lv_font_t terminus_14v;
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
+
+/* OLED brightness (SSD1306 contrast). Changes go through the display work queue so they
+ * never interleave with LVGL's own writes to the panel. */
+static const struct device *const oled_dev = DEVICE_DT_GET(DT_CHOSEN(zephyr_display));
+static uint8_t pending_contrast;
+
+/* Brightness meter: 8 squares at the bottom right, shown for 2 s after each change. */
+#define METER_MAX 8
+#define METER_CELL_W 6
+#define METER_CELL_H 10
+#define METER_PITCH 8
+#define METER_HIDE_MS 2000
+static lv_obj_t *meter;
+static lv_obj_t *meter_cells[METER_MAX];
+
+static void meter_hide_cb(struct k_work *work) {
+    if (meter != NULL) {
+        lv_obj_add_flag(meter, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+static K_WORK_DELAYABLE_DEFINE(meter_hide_work, meter_hide_cb);
+
+static void meter_show(void) {
+    if (meter == NULL) {
+        return;
+    }
+    int total;
+    int step = ptag_brightness_step(&total);
+    for (int i = 0; i < METER_MAX; i++) {
+        lv_obj_set_style_bg_opa(meter_cells[i], i < step ? LV_OPA_COVER : LV_OPA_TRANSP,
+                                LV_PART_MAIN);
+    }
+    lv_obj_clear_flag(meter, LV_OBJ_FLAG_HIDDEN);
+    k_work_reschedule_for_queue(zmk_display_work_q(), &meter_hide_work, K_MSEC(METER_HIDE_MS));
+}
+
+static void contrast_work_cb(struct k_work *work) {
+    display_set_contrast(oled_dev, pending_contrast);
+    meter_show();
+}
+K_WORK_DEFINE(contrast_work, contrast_work_cb);
+
+void ptag_apply_contrast(uint8_t value) {
+    pending_contrast = value;
+    if (zmk_display_is_initialized()) {
+        k_work_submit_to_queue(zmk_display_work_q(), &contrast_work);
+    }
+}
 
 static lv_obj_t *top_label;
 static lv_obj_t *name_label;
@@ -119,6 +169,29 @@ int ptag_widget_init(lv_obj_t *parent) {
     lv_obj_set_style_text_font(layer_label, &terminus_14v, LV_PART_MAIN);
     lv_obj_align(layer_label, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
+    /* Meter: drawn in the same colour as the text, hidden until the brightness changes. */
+    lv_color_t fg = lv_obj_get_style_text_color(layer_label, LV_PART_MAIN);
+    meter = lv_obj_create(parent);
+    lv_obj_remove_style_all(meter);
+    lv_obj_set_size(meter, METER_MAX * METER_PITCH, METER_CELL_H);
+    lv_obj_align(meter, LV_ALIGN_BOTTOM_RIGHT, 0, -2);
+    lv_obj_clear_flag(meter, LV_OBJ_FLAG_SCROLLABLE);
+    for (int i = 0; i < METER_MAX; i++) {
+        lv_obj_t *c = lv_obj_create(meter);
+        lv_obj_remove_style_all(c);
+        lv_obj_set_size(c, METER_CELL_W, METER_CELL_H);
+        lv_obj_set_pos(c, i * METER_PITCH, 0);
+        lv_obj_set_style_bg_color(c, fg, LV_PART_MAIN);
+        lv_obj_set_style_border_color(c, fg, LV_PART_MAIN);
+        lv_obj_set_style_border_width(c, 1, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(c, LV_OPA_TRANSP, LV_PART_MAIN);
+        meter_cells[i] = c;
+    }
+    lv_obj_add_flag(meter, LV_OBJ_FLAG_HIDDEN);
+
     widget_ptag_init();
+
+    /* The screen is created while the display is being initialised: apply the saved level. */
+    display_set_contrast(oled_dev, ptag_contrast());
     return 0;
 }
