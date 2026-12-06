@@ -23,6 +23,8 @@
 #define PTAG_ADJ_COARSE_HOLD 0x000F001A
 #define PTAG_BRT_ROT_DEC 0x000F001B
 #define PTAG_BRT_ROT_INC 0x000F001C
+#define PTAG_ADJ_EXIT 0x000F001D
+#define PTAG_OUT_BLE 0x000F0021
 #define PTAG_BOUNDARY 0x000F0020
 
 / {
@@ -140,16 +142,16 @@
                 &soft_off_hold &trans
 
                 /* ` 1 2 3 4 F6 F7 8 9 0 - = Backspace Home
-                   ` 1 2 = USB / BLE / toggle, 3 = two-colour boundary test, 8 = hue adjust */
-                &out OUT_USB      &out OUT_BLE      &out OUT_TOG      &ptk PTAG_BOUNDARY
-                &trans            &trans            &trans            &ptk PTAG_ADJ_HUE
+                   ` 1 2 = USB / BLE / toggle, 3 = two-colour boundary test, 8 = RGB brightness adjust */
+                &out OUT_USB      &ptk PTAG_OUT_BLE      &out OUT_TOG      &ptk PTAG_BOUNDARY
+                &trans            &trans            &trans            &ptk PTAG_ADJ_BRT
                 &trans            &trans            &trans            &trans
                 &trans            &trans
 
-                /* Tab Q(profile name editor) W E R 5 7(RGB on/off) U(saturation) I(RGB brightness) O(OLED brightness) P [ ] \ End */
-                &trans &ptk PTAG_EDIT &trans &trans
+                /* Tab Q W E(profile name editor) R 5 7(RGB on/off) U(saturation) I(hue) O(OLED brightness) P [ ] \ End */
+                &trans &trans &trans &ptk PTAG_EDIT
                 &trans &trans &rgb_ug RGB_TOG &ptk PTAG_ADJ_SAT
-                &ptk PTAG_ADJ_BRT &ptk PTAG_ADJ_OLED &trans &trans
+                &ptk PTAG_ADJ_HUE &ptk PTAG_ADJ_OLED &trans &trans
                 &trans &trans &trans
 
                 /* LCtrl A S D(tap: clear this profile, hold: clear all) F 6 Y(RGB effect) K L ; ' Enter Up */
@@ -221,12 +223,12 @@
         adjust_layer {
             display-name = "Adjust";
 
-            /* Active for 2 s after the last change (see src/ptag.c). Everything falls through
-               to the layers below except: Left/Right = fine -/+, Down/Up = coarse -/+,
-               encoder push = coarse while turning. */
+            /* Active for 3 s after the last change (see src/ptag.c). Everything falls through
+               to the layers below except: Esc = leave now, Left/Right = fine -/+,
+               Down/Up = coarse -/+, encoder push = coarse while turning. */
             bindings = <
-                /* Esc F1 F2 F3 F4 F5 F8 F9 F10 F11 F12 PrtSc Delete Encoder */
-                &trans &trans &trans &trans
+                /* Esc(leave) F1 F2 F3 F4 F5 F8 F9 F10 F11 F12 PrtSc Delete Encoder */
+                &ptk PTAG_ADJ_EXIT &trans &trans &trans
                 &trans &trans &trans &trans
                 &trans &trans &trans &trans
                 &trans &ptk PTAG_ADJ_COARSE_HOLD

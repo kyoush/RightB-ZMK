@@ -1,7 +1,7 @@
 /*
  * Name tags for Bluetooth profiles, typed on the keyboard itself.
  *
- * Fn1 + Q (&ptk PTAG_EDIT) switches to the "Name" layer. On that layer every key is
+ * Fn1 + E (&ptk PTAG_EDIT) switches to the "Name" layer. On that layer every key is
  * &ptk <keycode>: letters/digits/space/-/. are appended to the name, Backspace deletes,
  * Enter saves, Esc cancels. Nothing is sent to the host while editing.
  * Names are stored with the Zephyr settings subsystem ("rightb_ptag/<profile>").
@@ -21,6 +21,7 @@
 #include <zmk/behavior.h>
 #include <zmk/keymap.h>
 #include <zmk/ble.h>
+#include <zmk/endpoints.h>
 #if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW)
 #include <zmk/rgb_underglow.h>
 #endif
@@ -76,20 +77,48 @@ uint8_t ptag_contrast(void) {
     return oled_contrast;
 }
 
-/* Writing flash on every key press would wear it out: save once, after the last change,
- * with the same debounce ZMK uses for its other settings (CONFIG_ZMK_SETTINGS_SAVE_DEBOUNCE). */
-static void save_contrast_work_cb(struct k_work *work) {
-    uint8_t level = oled_contrast;
-    int rc = settings_save_one("rightb_ptag/oled", &level, sizeof(level));
+/* ---- Saved settings: one record, "rightb_ptag/cfg" ----
+ * The OLED brightness and the profile names are small and change rarely, so they share one
+ * fixed-size record with a version byte. The settings subsystem (NVS) appends records to its
+ * flash sectors and erases the oldest sector only when it needs room: writing is spread over the
+ * whole settings partition. What matters is how often we write, hence the 60 s debounce (the
+ * same CONFIG_ZMK_SETTINGS_SAVE_DEBOUNCE ZMK uses). Names are written at once: Enter is rare. */
+#define CFG_VERSION 1
+struct ptag_cfg {
+    uint8_t version;
+    uint8_t oled;
+    char names[PTAG_MAX_PROFILES][PTAG_NAME_LEN + 1];
+} __packed;
+
+static bool cfg_save_now_pending;
+
+static void cfg_save_work_cb(struct k_work *work) {
+    struct ptag_cfg cfg = {.version = CFG_VERSION};
+    k_mutex_lock(&ptag_lock, K_FOREVER);
+    cfg_save_now_pending = false;
+    cfg.oled = oled_contrast;
+    memcpy(cfg.names, names, sizeof(cfg.names));
+    k_mutex_unlock(&ptag_lock);
+    int rc = settings_save_one("rightb_ptag/cfg", &cfg, sizeof(cfg));
     if (rc < 0) {
-        LOG_ERR("ptag: failed to save brightness (%d)", rc);
+        LOG_ERR("ptag: failed to save settings (%d)", rc);
     }
 }
-static K_WORK_DELAYABLE_DEFINE(save_contrast_work, save_contrast_work_cb);
+static K_WORK_DELAYABLE_DEFINE(cfg_save_work, cfg_save_work_cb);
+
+/* now: write at once (a name was entered); otherwise wait until nothing changed for 60 s. */
+static void cfg_request_save(bool now) {
+    if (now) {
+        cfg_save_now_pending = true;
+        k_work_reschedule(&cfg_save_work, K_NO_WAIT);
+    } else if (!cfg_save_now_pending) {
+        k_work_reschedule(&cfg_save_work, K_MSEC(CONFIG_ZMK_SETTINGS_SAVE_DEBOUNCE));
+    }
+}
 
 /* ---- Adjust mode: hue / saturation / brightness of the RGB LEDs and the OLED brightness ---- */
 
-#define ADJ_TIMEOUT_MS 2000
+#define ADJ_TIMEOUT_MS 3000
 #define ADJ_STEP_COARSE_RGB 10
 #define ADJ_STEP_COARSE_HUE 15
 #define ADJ_STEP_COARSE_OLED 16
@@ -98,7 +127,7 @@ static int adj_item = -1; /* -1: not in the adjust mode */
 static int adj_layer = -1;
 static bool adj_coarse_held;
 
-static void adj_timeout_cb(struct k_work *work) {
+static void adj_leave(void) {
     k_mutex_lock(&ptag_lock, K_FOREVER);
     adj_item = -1;
     adj_coarse_held = false;
@@ -110,6 +139,9 @@ static void adj_timeout_cb(struct k_work *work) {
 #if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
     ptag_adjust_notify();
 #endif
+}
+static void adj_timeout_cb(struct k_work *work) {
+    adj_leave();
 }
 static K_WORK_DELAYABLE_DEFINE(adj_timeout_work, adj_timeout_cb);
 
@@ -188,7 +220,7 @@ static void adj_step(int dir, bool coarse) {
     case PTAG_ADJ_OLED: {
         int next = (int)oled_contrast + dir * (coarse ? ADJ_STEP_COARSE_OLED : 1);
         oled_contrast = CLAMP(next, 0, 255);
-        k_work_reschedule(&save_contrast_work, K_MSEC(CONFIG_ZMK_SETTINGS_SAVE_DEBOUNCE));
+        cfg_request_save(false);
 #if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
         ptag_apply_contrast(oled_contrast);
 #endif
@@ -203,46 +235,105 @@ static void adj_step(int dir, bool coarse) {
 #endif
 }
 
+/* Old format (before the single record): "0".."7" = a name each, "oled" = 1 byte, "bri" = the
+ * old 8-step level. They are read once, copied into the new record and deleted. */
+static char legacy_names[PTAG_MAX_PROFILES][PTAG_NAME_LEN + 1];
+static bool legacy_name_seen[PTAG_MAX_PROFILES];
+static uint8_t legacy_oled;
+static bool legacy_oled_seen;
+static bool legacy_seen;
+static bool cfg_loaded;
+
 static int ptag_settings_set(const char *name, size_t len, settings_read_cb read_cb,
                              void *cb_arg) {
-    if (strcmp(name, "oled") == 0) {
-        uint8_t level = CONTRAST_DEFAULT;
-        int rc = read_cb(cb_arg, &level, MIN(len, sizeof(level)));
+    if (strcmp(name, "cfg") == 0) {
+        struct ptag_cfg cfg;
+        if (len != sizeof(cfg)) {
+            LOG_WRN("ptag: settings record has size %d, expected %d: ignored", (int)len,
+                    (int)sizeof(cfg));
+            return 0;
+        }
+        int rc = read_cb(cb_arg, &cfg, sizeof(cfg));
         if (rc < 0) {
             return rc;
         }
-        oled_contrast = level;
+        if (cfg.version != CFG_VERSION) {
+            LOG_WRN("ptag: settings record version %d, expected %d: ignored", cfg.version,
+                    CFG_VERSION);
+            return 0;
+        }
+        k_mutex_lock(&ptag_lock, K_FOREVER);
+        oled_contrast = cfg.oled;
+        memcpy(names, cfg.names, sizeof(names));
+        for (int i = 0; i < PTAG_MAX_PROFILES; i++) {
+            names[i][PTAG_NAME_LEN] = '\0';
+        }
+        k_mutex_unlock(&ptag_lock);
+        cfg_loaded = true;
+        return 0;
+    }
+    if (strcmp(name, "oled") == 0) {
+        legacy_seen = true;
+        if (read_cb(cb_arg, &legacy_oled, MIN(len, sizeof(legacy_oled))) >= 0) {
+            legacy_oled_seen = true;
+        }
         return 0;
     }
     if (strcmp(name, "bri") == 0) {
-        return 0; /* old 8-step setting: ignored */
+        legacy_seen = true; /* the old 8-step level is not worth converting */
+        return 0;
     }
-    if (name[0] < '0' || name[0] >= '0' + PTAG_MAX_PROFILES || name[1] != '\0') {
-        return -ENOENT;
+    if (name[0] >= '0' && name[0] < '0' + PTAG_MAX_PROFILES && name[1] == '\0') {
+        int idx = name[0] - '0';
+        legacy_seen = true;
+        char tmp[PTAG_NAME_LEN + 1] = {0};
+        int rc = read_cb(cb_arg, tmp, MIN(len, (size_t)PTAG_NAME_LEN));
+        if (rc < 0) {
+            return rc;
+        }
+        memcpy(legacy_names[idx], tmp, sizeof(tmp));
+        legacy_name_seen[idx] = true;
+        return 0;
     }
-    int idx = name[0] - '0';
-    char tmp[PTAG_NAME_LEN + 1] = {0};
-    size_t n = MIN(len, (size_t)PTAG_NAME_LEN);
-    int rc = read_cb(cb_arg, tmp, n);
-    if (rc < 0) {
-        return rc;
+    return -ENOENT;
+}
+
+/* Settings are writable only after they are all loaded: migrate a little after boot. */
+static void migrate_work_cb(struct k_work *work) {
+    cfg_save_work_cb(NULL);
+    char key[24];
+    for (int i = 0; i < PTAG_MAX_PROFILES; i++) {
+        snprintf(key, sizeof(key), "rightb_ptag/%d", i);
+        settings_delete(key);
     }
-    k_mutex_lock(&ptag_lock, K_FOREVER);
-    memcpy(names[idx], tmp, sizeof(tmp));
-    k_mutex_unlock(&ptag_lock);
+    settings_delete("rightb_ptag/oled");
+    settings_delete("rightb_ptag/bri");
+    LOG_INF("ptag: settings moved to rightb_ptag/cfg");
+}
+static K_WORK_DELAYABLE_DEFINE(migrate_work, migrate_work_cb);
+
+static int ptag_settings_commit(void) {
+    if (!legacy_seen) {
+        return 0;
+    }
+    if (!cfg_loaded) {
+        k_mutex_lock(&ptag_lock, K_FOREVER);
+        for (int i = 0; i < PTAG_MAX_PROFILES; i++) {
+            if (legacy_name_seen[i]) {
+                memcpy(names[i], legacy_names[i], sizeof(names[i]));
+            }
+        }
+        if (legacy_oled_seen) {
+            oled_contrast = legacy_oled;
+        }
+        k_mutex_unlock(&ptag_lock);
+    }
+    k_work_schedule(&migrate_work, K_SECONDS(5));
     return 0;
 }
 
-SETTINGS_STATIC_HANDLER_DEFINE(rightb_ptag, "rightb_ptag", NULL, ptag_settings_set, NULL, NULL);
-
-static void save_name(int idx) {
-    char key[24];
-    snprintf(key, sizeof(key), "rightb_ptag/%d", idx);
-    int rc = settings_save_one(key, names[idx], strlen(names[idx]) + 1);
-    if (rc < 0) {
-        LOG_ERR("ptag: failed to save name %d (%d)", idx, rc);
-    }
-}
+SETTINGS_STATIC_HANDLER_DEFINE(rightb_ptag, "rightb_ptag", NULL, ptag_settings_set,
+                               ptag_settings_commit, NULL);
 
 static char hid_to_char(uint16_t id, bool shift) {
     if (id >= 0x04 && id <= 0x1D) {
@@ -274,7 +365,7 @@ static void finish_edit(const struct ptag_config *cfg, bool save) {
             edit_buf[--n] = '\0';
         }
         memcpy(names[edit_profile], edit_buf, sizeof(edit_buf));
-        save_name(edit_profile);
+        cfg_request_save(true);
     }
     editing = false;
     shift_held = false;
@@ -341,6 +432,18 @@ static int ptk_pressed(struct zmk_behavior_binding *binding,
     case PTAG_CMD_BRT_ROT_INC:
         adj_enter(PTAG_ADJ_BRT, cfg->adjust_layer);
         adj_step(param == PTAG_CMD_BRT_ROT_INC ? 1 : -1, false);
+        return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_ADJ_EXIT:
+        k_work_cancel_delayable(&adj_timeout_work);
+        adj_leave();
+        return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_OUT_BLE:
+        zmk_endpoint_set_preferred_transport(ZMK_TRANSPORT_BLE);
+#if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
+        if (!zmk_ble_active_profile_is_connected()) {
+            ptag_notice_show("not connected!");
+        }
+#endif
         return ZMK_BEHAVIOR_OPAQUE;
     case PTAG_CMD_BOUNDARY:
 #if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
