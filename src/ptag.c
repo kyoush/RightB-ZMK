@@ -27,6 +27,7 @@
 #endif
 
 #include <ptag.h>
+#include <ptag_core.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -41,7 +42,9 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #define HID_RSHIFT 0xE5
 
 static K_MUTEX_DEFINE(ptag_lock);
-static char names[PTAG_MAX_PROFILES][PTAG_NAME_LEN + 1];
+static struct ptag_settings cfg_ram = {.oled = PTAG_OLED_DEFAULT};
+#define names (cfg_ram.names)
+#define oled_contrast (cfg_ram.oled)
 static char edit_buf[PTAG_NAME_LEN + 1];
 static int edit_profile;
 static bool editing;
@@ -70,9 +73,6 @@ void ptag_snapshot(struct ptag_view *view) {
 }
 
 /* OLED brightness: the SSD1306 contrast register itself (0-255), changed in the adjust mode. */
-#define CONTRAST_DEFAULT 0x70
-static uint8_t oled_contrast = CONTRAST_DEFAULT;
-
 uint8_t ptag_contrast(void) {
     return oled_contrast;
 }
@@ -83,21 +83,13 @@ uint8_t ptag_contrast(void) {
  * flash sectors and erases the oldest sector only when it needs room: writing is spread over the
  * whole settings partition. What matters is how often we write, hence the 60 s debounce (the
  * same CONFIG_ZMK_SETTINGS_SAVE_DEBOUNCE ZMK uses). Names are written at once: Enter is rare. */
-#define CFG_VERSION 1
-struct ptag_cfg {
-    uint8_t version;
-    uint8_t oled;
-    char names[PTAG_MAX_PROFILES][PTAG_NAME_LEN + 1];
-} __packed;
-
 static bool cfg_save_now_pending;
 
 static void cfg_save_work_cb(struct k_work *work) {
-    struct ptag_cfg cfg = {.version = CFG_VERSION};
+    struct ptag_cfg cfg;
     k_mutex_lock(&ptag_lock, K_FOREVER);
     cfg_save_now_pending = false;
-    cfg.oled = oled_contrast;
-    memcpy(cfg.names, names, sizeof(cfg.names));
+    ptag_cfg_encode(&cfg_ram, &cfg);
     k_mutex_unlock(&ptag_lock);
     int rc = settings_save_one("rightb_ptag/cfg", &cfg, sizeof(cfg));
     if (rc < 0) {
@@ -121,7 +113,6 @@ static void cfg_request_save(bool now) {
 #define ADJ_TIMEOUT_MS 3000
 #define ADJ_STEP_COARSE_RGB 10
 #define ADJ_STEP_COARSE_HUE 15
-#define ADJ_STEP_COARSE_OLED 16
 
 static int adj_item = -1; /* -1: not in the adjust mode */
 static int adj_layer = -1;
@@ -145,18 +136,6 @@ static void adj_timeout_cb(struct k_work *work) {
 }
 static K_WORK_DELAYABLE_DEFINE(adj_timeout_work, adj_timeout_cb);
 
-static int adj_max(int item) {
-    switch (item) {
-    case PTAG_ADJ_HUE:
-        return 359;
-    case PTAG_ADJ_SAT:
-    case PTAG_ADJ_BRT:
-        return 100;
-    default:
-        return 255;
-    }
-}
-
 static int adj_value(int item) {
 #if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW)
     switch (item) {
@@ -178,7 +157,7 @@ void ptag_adjust_snapshot(struct ptag_adjust_view *view) {
     view->active = adj_item >= 0;
     view->item = adj_item >= 0 ? adj_item : 0;
     k_mutex_unlock(&ptag_lock);
-    view->max = adj_max(view->item);
+    view->max = ptag_adj_max(view->item);
     view->value = adj_value(view->item);
 }
 
@@ -218,8 +197,7 @@ static void adj_step(int dir, bool coarse) {
         break;
 #endif
     case PTAG_ADJ_OLED: {
-        int next = (int)oled_contrast + dir * (coarse ? ADJ_STEP_COARSE_OLED : 1);
-        oled_contrast = CLAMP(next, 0, 255);
+        oled_contrast = ptag_oled_step(oled_contrast, dir, coarse);
         cfg_request_save(false);
 #if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
         ptag_apply_contrast(oled_contrast);
@@ -237,62 +215,51 @@ static void adj_step(int dir, bool coarse) {
 
 /* Old format (before the single record): "0".."7" = a name each, "oled" = 1 byte, "bri" = the
  * old 8-step level. They are read once, copied into the new record and deleted. */
-static char legacy_names[PTAG_MAX_PROFILES][PTAG_NAME_LEN + 1];
-static bool legacy_name_seen[PTAG_MAX_PROFILES];
-static uint8_t legacy_oled;
-static bool legacy_oled_seen;
-static bool legacy_seen;
+static struct ptag_legacy legacy;
 static bool cfg_loaded;
 
 static int ptag_settings_set(const char *name, size_t len, settings_read_cb read_cb,
                              void *cb_arg) {
     if (strcmp(name, "cfg") == 0) {
-        struct ptag_cfg cfg;
-        if (len != sizeof(cfg)) {
+        uint8_t raw[sizeof(struct ptag_cfg)];
+        if (len != sizeof(raw)) {
             LOG_WRN("ptag: settings record has size %d, expected %d: ignored", (int)len,
-                    (int)sizeof(cfg));
+                    (int)sizeof(raw));
             return 0;
         }
-        int rc = read_cb(cb_arg, &cfg, sizeof(cfg));
+        int rc = read_cb(cb_arg, raw, sizeof(raw));
         if (rc < 0) {
             return rc;
         }
-        if (cfg.version != CFG_VERSION) {
-            LOG_WRN("ptag: settings record version %d, expected %d: ignored", cfg.version,
-                    CFG_VERSION);
-            return 0;
-        }
         k_mutex_lock(&ptag_lock, K_FOREVER);
-        oled_contrast = cfg.oled;
-        memcpy(names, cfg.names, sizeof(names));
-        for (int i = 0; i < PTAG_MAX_PROFILES; i++) {
-            names[i][PTAG_NAME_LEN] = '\0';
-        }
+        enum ptag_cfg_result res = ptag_cfg_decode(raw, sizeof(raw), &cfg_ram);
         k_mutex_unlock(&ptag_lock);
-        cfg_loaded = true;
+        if (res == PTAG_CFG_OK) {
+            cfg_loaded = true;
+        } else {
+            LOG_WRN("ptag: settings record not usable (%d): ignored", res);
+        }
         return 0;
     }
     if (strcmp(name, "oled") == 0) {
-        legacy_seen = true;
-        if (read_cb(cb_arg, &legacy_oled, MIN(len, sizeof(legacy_oled))) >= 0) {
-            legacy_oled_seen = true;
+        legacy.seen = true;
+        if (read_cb(cb_arg, &legacy.oled, MIN(len, sizeof(legacy.oled))) >= 0) {
+            legacy.oled_seen = true;
         }
         return 0;
     }
     if (strcmp(name, "bri") == 0) {
-        legacy_seen = true; /* the old 8-step level is not worth converting */
+        legacy.seen = true; /* the old 8-step level is not worth converting */
         return 0;
     }
-    if (name[0] >= '0' && name[0] < '0' + PTAG_MAX_PROFILES && name[1] == '\0') {
-        int idx = name[0] - '0';
-        legacy_seen = true;
+    int idx = ptag_legacy_name_index(name);
+    if (idx >= 0) {
         char tmp[PTAG_NAME_LEN + 1] = {0};
         int rc = read_cb(cb_arg, tmp, MIN(len, (size_t)PTAG_NAME_LEN));
         if (rc < 0) {
             return rc;
         }
-        memcpy(legacy_names[idx], tmp, sizeof(tmp));
-        legacy_name_seen[idx] = true;
+        ptag_legacy_set_name(&legacy, idx, tmp, sizeof(tmp));
         return 0;
     }
     return -ENOENT;
@@ -313,19 +280,12 @@ static void migrate_work_cb(struct k_work *work) {
 static K_WORK_DELAYABLE_DEFINE(migrate_work, migrate_work_cb);
 
 static int ptag_settings_commit(void) {
-    if (!legacy_seen) {
+    if (!legacy.seen) {
         return 0;
     }
     if (!cfg_loaded) {
         k_mutex_lock(&ptag_lock, K_FOREVER);
-        for (int i = 0; i < PTAG_MAX_PROFILES; i++) {
-            if (legacy_name_seen[i]) {
-                memcpy(names[i], legacy_names[i], sizeof(names[i]));
-            }
-        }
-        if (legacy_oled_seen) {
-            oled_contrast = legacy_oled;
-        }
+        ptag_legacy_apply(&legacy, &cfg_ram);
         k_mutex_unlock(&ptag_lock);
     }
     k_work_schedule(&migrate_work, K_SECONDS(5));
@@ -335,35 +295,11 @@ static int ptag_settings_commit(void) {
 SETTINGS_STATIC_HANDLER_DEFINE(rightb_ptag, "rightb_ptag", NULL, ptag_settings_set,
                                ptag_settings_commit, NULL);
 
-static char hid_to_char(uint16_t id, bool shift) {
-    if (id >= 0x04 && id <= 0x1D) {
-        return (shift ? 'A' : 'a') + (id - 0x04);
-    }
-    if (id >= 0x1E && id <= 0x26) {
-        return '1' + (id - 0x1E);
-    }
-    switch (id) {
-    case 0x27:
-        return '0';
-    case 0x2C:
-        return ' ';
-    case 0x2D:
-        return shift ? '_' : '-';
-    case 0x37:
-        return '.';
-    default:
-        return 0;
-    }
-}
-
 static void finish_edit(const struct ptag_config *cfg, bool save) {
     k_mutex_lock(&ptag_lock, K_FOREVER);
     if (save) {
         /* Trim trailing spaces. */
-        size_t n = strlen(edit_buf);
-        while (n > 0 && edit_buf[n - 1] == ' ') {
-            edit_buf[--n] = '\0';
-        }
+        ptag_name_trim(edit_buf);
         memcpy(names[edit_profile], edit_buf, sizeof(edit_buf));
         cfg_request_save(true);
     }
@@ -485,18 +421,7 @@ static int ptk_pressed(struct zmk_behavior_binding *binding,
     }
 
     k_mutex_lock(&ptag_lock, K_FOREVER);
-    size_t n = strlen(edit_buf);
-    if (id == HID_BSPC) {
-        if (n > 0) {
-            edit_buf[n - 1] = '\0';
-        }
-    } else {
-        char c = hid_to_char(id, shift_held);
-        if (c != 0 && n < PTAG_NAME_LEN) {
-            edit_buf[n] = c;
-            edit_buf[n + 1] = '\0';
-        }
-    }
+    ptag_name_key(edit_buf, id, shift_held);
     k_mutex_unlock(&ptag_lock);
 #if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
     ptag_notify();
