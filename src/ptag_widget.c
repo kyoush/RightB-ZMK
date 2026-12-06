@@ -90,6 +90,17 @@ static lv_obj_t *adj_meter;
 static lv_obj_t *adj_hint;
 LV_DRAW_BUF_DEFINE_STATIC(meter_buf, ADJ_W, METER_H, LV_COLOR_FORMAT_I1);
 
+/* Hue ring: only in the blue part (rows 0-47). Hue 0 sits at 10 o'clock, clockwise. */
+#define RING_H 48
+#define RING_CX 64
+#define RING_CY 24
+#define RING_R 22
+#define RING_OFFSET 300 /* screen angle of hue 0, from 12 o'clock */
+static lv_obj_t *hue_cont; /* everything that belongs to the ring screen */
+static lv_obj_t *ring_canvas;
+static lv_obj_t *ring_num;
+LV_DRAW_BUF_DEFINE_STATIC(ring_buf, ADJ_W, RING_H, LV_COLOR_FORMAT_I1);
+
 static const char *const adj_titles[PTAG_ADJ_COUNT] = {
     [PTAG_ADJ_HUE] = "RGB hue",
     [PTAG_ADJ_SAT] = "RGB saturation",
@@ -146,6 +157,35 @@ static void meter_draw(int value, int max) {
     lv_obj_invalidate(adj_meter);
 }
 
+/* Point on the ring at a screen angle (degrees from 12 o'clock, clockwise), rounded. */
+static void ring_pos(int deg, int *x, int *y) {
+    deg = ((deg % 360) + 360) % 360;
+    int sx = (int)lv_trigo_sin((int16_t)deg) * RING_R; /* +-32767 * r */
+    int cy = (int)lv_trigo_cos((int16_t)deg) * RING_R;
+    *x = RING_CX + (sx >= 0 ? (sx + 16384) / 32768 : -((-sx + 16384) / 32768));
+    *y = RING_CY - (cy >= 0 ? (cy + 16384) / 32768 : -((-cy + 16384) / 32768));
+}
+
+/* 36 dots every 10 degrees (2x2 every 60 degrees = the primary/secondary colours),
+ * and the current hue as a 5x5 dot with cut corners. */
+static void ring_draw(int hue) {
+    canvas_clear(ring_canvas);
+    for (int k = 0; k < 36; k++) {
+        int x, y;
+        ring_pos(RING_OFFSET + k * 10, &x, &y);
+        if (k % 6 == 0) {
+            rect(ring_canvas, x - 1, y - 1, 2, 2, true);
+        } else {
+            px(ring_canvas, x, y, true);
+        }
+    }
+    int x, y;
+    ring_pos(RING_OFFSET + hue, &x, &y);
+    rect(ring_canvas, x - 1, y - 2, 3, 5, true);
+    rect(ring_canvas, x - 2, y - 1, 5, 3, true);
+    lv_obj_invalidate(ring_canvas);
+}
+
 static void adjust_work_cb(struct k_work *work) {
     if (adj_cont == NULL) {
         return;
@@ -156,6 +196,24 @@ static void adjust_work_cb(struct k_work *work) {
         lv_obj_add_flag(adj_cont, LV_OBJ_FLAG_HIDDEN);
         return;
     }
+    if (v.item == PTAG_ADJ_HUE) {
+        char num[8];
+        snprintf(num, sizeof(num), "%d", v.value);
+        lv_label_set_text(ring_num, num);
+        ring_draw(v.value);
+        lv_obj_add_flag(adj_title, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(adj_value, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(adj_meter, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(adj_hint, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(hue_cont, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(adj_cont, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_add_flag(hue_cont, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(adj_title, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(adj_value, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(adj_meter, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(adj_hint, LV_OBJ_FLAG_HIDDEN);
     char buf[24] = "";
     if (v.item == PTAG_ADJ_POWER) {
         lv_label_set_text(adj_title, v.power_done ? "Power off..." : "Power off");
@@ -207,6 +265,17 @@ static lv_obj_t *make_canvas(lv_obj_t *parent, lv_draw_buf_t *buf, int y, lv_col
     return cv;
 }
 
+static lv_obj_t *small_label(lv_obj_t *parent, const lv_font_t *font, const char *text, int x,
+                             int y, int w, lv_text_align_t align) {
+    lv_obj_t *l = lv_label_create(parent);
+    lv_obj_set_style_text_font(l, font, LV_PART_MAIN);
+    lv_obj_set_style_text_align(l, align, LV_PART_MAIN);
+    lv_obj_set_width(l, w);
+    lv_obj_set_pos(l, x, y);
+    lv_label_set_text(l, text);
+    return l;
+}
+
 static void adjust_screens_init(lv_obj_t *parent, lv_obj_t *text_ref) {
     lv_color_t fg = lv_obj_get_style_text_color(text_ref, LV_PART_MAIN);
     lv_color_t bg = lv_obj_get_style_bg_color(parent, LV_PART_MAIN);
@@ -219,6 +288,23 @@ static void adjust_screens_init(lv_obj_t *parent, lv_obj_t *text_ref) {
     adj_meter = make_canvas(adj_cont, &meter_buf, METER_Y, fg32);
     adj_hint = make_label(adj_cont, &xmisc_5x7, 53);
     lv_label_set_text(adj_hint, "rotate encoder");
+
+    /* Hue ring screen: fixed Red / Green marks next to the ring, Blue and the title in the
+     * yellow band (rows 48-63). */
+    LV_DRAW_BUF_INIT_STATIC(ring_buf);
+    hue_cont = lv_obj_create(adj_cont);
+    lv_obj_remove_style_all(hue_cont);
+    lv_obj_set_size(hue_cont, ADJ_W, ADJ_H);
+    lv_obj_set_pos(hue_cont, 0, 0);
+    lv_obj_clear_flag(hue_cont, LV_OBJ_FLAG_SCROLLABLE);
+    ring_canvas = make_canvas(hue_cont, &ring_buf, 0, fg32);
+    ring_num = small_label(hue_cont, &terminus_16b, "", RING_CX - 32, RING_CY - 8, 64,
+                           LV_TEXT_ALIGN_CENTER);
+    small_label(hue_cont, &xmisc_5x7, "Red", 2, 8, 40, LV_TEXT_ALIGN_RIGHT);
+    small_label(hue_cont, &xmisc_5x7, "Green", 87, 8, 40, LV_TEXT_ALIGN_LEFT);
+    small_label(hue_cont, &xmisc_5x7, "Blue", 44, 52, 40, LV_TEXT_ALIGN_CENTER);
+    small_label(hue_cont, &terminus_12, "RGB", 2, 50, 44, LV_TEXT_ALIGN_RIGHT);
+    small_label(hue_cont, &terminus_12, "Hue", 82, 50, 44, LV_TEXT_ALIGN_LEFT);
 }
 
 static lv_obj_t *top_tok[6]; /* USB, 1..5 */
