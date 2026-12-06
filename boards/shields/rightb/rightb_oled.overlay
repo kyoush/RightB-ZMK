@@ -1,7 +1,7 @@
 // OLED の試し(Waveshare 0.96inch OLED Module、128x64、I2C 接続)
 // XIAO nRF52840(Sense ではない版)の表面にある、マイク用のパッド(マイクは載っていない)を流用する。
 //   パッドの位置(USB を上にして表面を見たとき、右下の角の右列): 上 = P0.16、中 = P1.00、下 = P1.10。左列の 3 つは GND。
-//   SDA = P0.16、SCL = P1.00、RES(リセット)= P1.10。
+//   SDA = P0.16、SCL = P1.10。RES は 3V3 につなぐ(GPIO では使わない)。P1.00 のパッドは剥がれたので使わない。
 // OLED 側の設定(Waveshare の wiki の表より): R1 を外す(NC)と I2C。R2 も NC のとき I2C アドレスは 0x3D(0x3D のとき何か表示された)。
 //   R2 に 0Ω(ショート)だと 0x3C(0x3C では真っ黒だった)。ショートしたら、DC に電源をつなぐな。
 //   CS と DC は I2C では未接続(NC)。
@@ -26,7 +26,7 @@
     rightb_oled_i2c_default: rightb_oled_i2c_default {
         group1 {
             psels = <NRF_PSEL(TWIM_SDA, 0, 16)>,
-                    <NRF_PSEL(TWIM_SCL, 1, 0)>;
+                    <NRF_PSEL(TWIM_SCL, 1, 10)>;
             bias-pull-up;
         };
     };
@@ -34,7 +34,7 @@
     rightb_oled_i2c_sleep: rightb_oled_i2c_sleep {
         group1 {
             psels = <NRF_PSEL(TWIM_SDA, 0, 16)>,
-                    <NRF_PSEL(TWIM_SCL, 1, 0)>;
+                    <NRF_PSEL(TWIM_SCL, 1, 10)>;
             low-power-enable;
         };
     };
@@ -51,7 +51,6 @@
     oled: ssd1306@3d {
         compatible = "solomon,ssd1306fb";
         reg = <0x3d>;
-        reset-gpios = <&gpio1 10 GPIO_ACTIVE_LOW>;
         width = <128>;
         height = <64>;
         segment-offset = <0>;
