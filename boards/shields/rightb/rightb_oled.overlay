@@ -1,7 +1,8 @@
 // OLED の試し(Waveshare 0.96inch OLED、128x64、I2C 接続)
-// XIAO nRF52840 Sense の表面にある「マイク用の 3 パッド」のうち 2 本を I2C に使う:
+// XIAO nRF52840(Sense ではない版)の表面にある、マイク用のパッド(マイクは載っていない)のうち 2 本を I2C に使う:
 //   SDA = P0.16(PDM_DATA)、SCL = P1.00(PDM_CLK)。P1.10(マイク電源)は使わない。
-// I2C のピンはどの GPIO にも割り当てられる(nRF52840 の仕様)ので、マイクの機能は使わない前提で流用する。
+// I2C のピンはどの GPIO にも割り当てられる(nRF52840 の仕様)ので、PDM の線をそのまま流用できる。
+// パッドの位置(USB を上にして表面を見たとき、右下の角の右列): 上 = P0.16、中 = P1.00、下 = P1.10。左列の 3 つは GND。
 // 使い方: build.yaml で shield に rightb_oled を足す(rightb と一緒に)。
 #include <dt-bindings/gpio/gpio.h>
 #include <zephyr/dt-bindings/i2c/i2c.h>
