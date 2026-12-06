@@ -1,8 +1,8 @@
 /*
  * OLED status screen contents (pixel font, no icons):
- *   top:    "USB BT 1 2 3 4 5" with marks: dot above = connected,
- *           frame = output in use, underline = selected profile that is not in use yet
- *           (blinks together with its number while BLE is wanted but not connected)
+ *   top:    "USB BT 1 2 3 4 5" with marks: dot above = connected, ring above = paired but not
+ *           connected, frame = selected profile, filled box (inverted number) = in use
+ *           (the selected number blinks while BLE is wanted but not connected)
  *   middle: name of the selected Bluetooth profile (or the editor while typing, or a notice)
  *   bottom: active layer
  * Adjust mode (hue / saturation / brightness / OLED brightness): a full-screen overlay with
@@ -235,6 +235,7 @@ static void adjust_screens_init(lv_obj_t *parent, lv_obj_t *text_ref) {
 
 static lv_obj_t *top_label;
 static lv_obj_t *top_canvas;
+static lv_obj_t *top_inv_label; /* the number in use, in the background colour */
 static lv_obj_t *name_label;
 static lv_obj_t *layer_label;
 
@@ -332,31 +333,54 @@ static void top_draw(const struct top_view *t) {
     last = *t;
     drawn = true;
 
+    /* Marks of a token (k = 0 USB, 1..5 BT profiles), all above or around its number:
+     *   dot above        connected          ring above   paired, not connected
+     *   frame            selected profile   filled box   in use (number drawn in the
+     *                                                    background colour by inv_label)
+     * While the selected profile blinks, all of its marks and its number are off. */
     char text[24] = "USB BT 1 2 3 4 5";
-    if (t->blink_off) {
-        text[token_cell[t->selected]] = ' ';
+    char inv[24] = "                ";
+    for (int k = 0; k <= TOP_PROFILES; k++) {
+        int c = token_cell[k], n = (k == 0 ? 3 : 1);
+        bool hidden = t->blink_off && k == t->selected;
+        if (hidden) {
+            memset(&text[c], ' ', n);
+        } else if (k == t->output) {
+            memcpy(&inv[c], &text[c], n);
+        }
     }
     if (strcmp(lv_label_get_text(top_label), text) != 0) {
         lv_label_set_text(top_label, text);
     }
+    if (strcmp(lv_label_get_text(top_inv_label), inv) != 0) {
+        lv_label_set_text(top_inv_label, inv);
+    }
 
     rect(top_canvas, 0, 0, ADJ_W, TOP_H, false);
     for (int k = 0; k <= TOP_PROFILES; k++) {
+        if (t->blink_off && k == t->selected) {
+            continue;
+        }
         int w = (k == 0 ? 3 : 1) * CHAR_W;
         int x = TOP_TEXT_X + token_cell[k] * CHAR_W;
-        int cx = x + w / 2 - 1;
+        int cx = x + w / 2 - 1; /* left of the 3 px dot */
         int state = k == 0 ? (t->usb_on ? 2 : 0) : t->bt[k - 1];
         if (state == 2) {
             rect(top_canvas, cx, 1, 3, 3, true);
-        }
-        if (k > 0 && k == t->selected && t->output != k && !t->blink_off) {
-            rect(top_canvas, x, 21, w, 1, true);
+        } else if (state == 1) {
+            /* 5x5 ring with cut corners: its middle stays dark. */
+            rect(top_canvas, cx, 0, 3, 1, true);
+            rect(top_canvas, cx, 4, 3, 1, true);
+            rect(top_canvas, cx - 1, 1, 1, 3, true);
+            rect(top_canvas, cx + 3, 1, 1, 3, true);
         }
         if (k == t->output) {
-            rect(top_canvas, x - 1, 5, w + 2, 1, true);
+            rect(top_canvas, x - 1, 6, w + 2, 18, true);
+        } else if (k > 0 && k == t->selected) {
+            rect(top_canvas, x - 1, 6, w + 2, 1, true);
             rect(top_canvas, x - 1, 23, w + 2, 1, true);
-            rect(top_canvas, x - 1, 5, 1, 19, true);
-            rect(top_canvas, x + w, 5, 1, 19, true);
+            rect(top_canvas, x - 1, 6, 1, 18, true);
+            rect(top_canvas, x + w, 6, 1, 18, true);
         }
     }
 }
@@ -461,6 +485,12 @@ int ptag_widget_init(lv_obj_t *parent) {
     lv_color32_t fg32 = {.red = fg.red, .green = fg.green, .blue = fg.blue, .alpha = 255};
     LV_DRAW_BUF_INIT_STATIC(top_buf);
     top_canvas = make_canvas(parent, &top_buf, 0, fg32);
+    top_inv_label = lv_label_create(parent);
+    lv_obj_set_style_text_font(top_inv_label, &terminus_14v, LV_PART_MAIN);
+    lv_obj_set_style_text_color(top_inv_label, lv_obj_get_style_bg_color(parent, LV_PART_MAIN),
+                                LV_PART_MAIN);
+    lv_obj_set_pos(top_inv_label, TOP_TEXT_X, TOP_TEXT_Y);
+    lv_label_set_text(top_inv_label, "");
     lv_obj_move_foreground(adj_cont);
     lv_obj_move_foreground(bd_cont);
 
