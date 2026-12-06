@@ -11,3 +11,8 @@ properties:
     type: int
     required: true
     description: Layer (id, as used by &to) that holds the &ptk keys while editing
+
+  adjust-layer:
+    type: int
+    required: true
+    description: Layer id of the "Adjust" layer (activated while an adjust mode is on).

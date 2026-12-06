@@ -8,28 +8,49 @@
 #include <dt-bindings/zmk/outputs.h>
 #include <dt-bindings/zmk/rgb.h>
 
-/* Parameter of &ptk that starts editing the Bluetooth profile name (see include/ptag.h). */
+/* Parameters of &ptk (see include/ptag.h). */
 #define PTAG_EDIT 0x000F0001
-/* OLED darker / brighter: Fn1 + Left / Right. */
-#define PTAG_OLED_DOWN 0x000F0002
-#define PTAG_OLED_UP 0x000F0003
+#define PTAG_ADJ_HUE 0x000F0010
+#define PTAG_ADJ_SAT 0x000F0011
+#define PTAG_ADJ_BRT 0x000F0012
+#define PTAG_ADJ_OLED 0x000F0013
+#define PTAG_ADJ_DEC 0x000F0014
+#define PTAG_ADJ_INC 0x000F0015
+#define PTAG_ADJ_COARSE_DEC 0x000F0016
+#define PTAG_ADJ_COARSE_INC 0x000F0017
+#define PTAG_ADJ_ROT_DEC 0x000F0018
+#define PTAG_ADJ_ROT_INC 0x000F0019
+#define PTAG_ADJ_COARSE_HOLD 0x000F001A
+#define PTAG_BRT_ROT_DEC 0x000F001B
+#define PTAG_BRT_ROT_INC 0x000F001C
+#define PTAG_BOUNDARY 0x000F0020
 
 / {
     // Define a default keymap here.
     // See https://zmk.dev/docs/development/hardware-integration/new-shield#default-keymap.
 
     behaviors {
-        rgb_encoder: rgb_encoder {
+        /* Encoder on the adjust layer: turn = fine, pushed while turning = coarse. */
+        adj_enc: adj_enc {
             compatible = "zmk,behavior-sensor-rotate";
             #sensor-binding-cells = <0>;
-            bindings = <&rgb_ug RGB_BRD>, <&rgb_ug RGB_BRI>;
+            bindings = <&ptk PTAG_ADJ_ROT_DEC>, <&ptk PTAG_ADJ_ROT_INC>;
         };
 
-        /* Key of the Bluetooth profile name editor. edit-layer = layer id of "Name". */
+        /* Fn1 + encoder: enter the RGB brightness mode and step it. */
+        brt_enc: brt_enc {
+            compatible = "zmk,behavior-sensor-rotate";
+            #sensor-binding-cells = <0>;
+            bindings = <&ptk PTAG_BRT_ROT_DEC>, <&ptk PTAG_BRT_ROT_INC>;
+        };
+
+        /* Keys of the Bluetooth profile name editor and the adjust mode.
+           edit-layer = layer id of "Name", adjust-layer = layer id of "Adjust". */
         ptk: ptag_key {
             compatible = "rightb,behavior-ptag-key";
             #binding-cells = <1>;
             edit-layer = <2>;
+            adjust-layer = <3>;
         };
 
         soft_off_hold: soft_off_hold {
@@ -112,44 +133,45 @@
             display-name = "System";
 
             bindings = <
-                /* Esc F1 F2 F3 F4 F5 F8 F9 F10 F11 F12 PrtSc Delete Encoder */
-                &bt BT_SEL 0   &bt BT_SEL 1      &bt BT_SEL 2  &bt BT_SEL 3
-                &bt BT_SEL 4   &bt_clear_hold 0 0        &trans        &trans
-                &trans         &trans            &trans        &trans
+                /* Esc F1..F5 = BT1..BT5, F8 F9 F10 F11 F12, PrtSc = battery, Del = power off, Encoder */
+                &trans         &bt BT_SEL 0   &bt BT_SEL 1  &bt BT_SEL 2
+                &bt BT_SEL 3   &bt BT_SEL 4   &trans        &trans
+                &trans         &trans         &trans        &ind_bat
                 &soft_off_hold &trans
 
-                /* ` 1 2 3 4 F6 F7 8 9 0 - = Backspace Home */
-                &out OUT_USB      &out OUT_BLE      &out OUT_TOG      &trans
-                &rgb_ug RGB_TOG   &rgb_ug RGB_EFF   &rgb_ug RGB_HUI   &rgb_ug RGB_HUD
-                &rgb_ug RGB_SAI   &rgb_ug RGB_SAD   &ind_bat          &trans
+                /* ` 1 2 3 4 F6 F7 8 9 0 - = Backspace Home
+                   ` 1 2 = USB / BLE / toggle, 3 = two-colour boundary test, 8 = hue adjust */
+                &out OUT_USB      &out OUT_BLE      &out OUT_TOG      &ptk PTAG_BOUNDARY
+                &trans            &trans            &trans            &ptk PTAG_ADJ_HUE
+                &trans            &trans            &trans            &trans
                 &trans            &trans
 
-                /* Tab Q(profile name editor) W E R 5 7 U I O P [ ] \ End */
+                /* Tab Q(profile name editor) W E R 5 7(RGB on/off) U(saturation) I(RGB brightness) O(OLED brightness) P [ ] \ End */
                 &trans &ptk PTAG_EDIT &trans &trans
-                &trans &trans &trans &trans
-                &trans &trans &trans &trans
+                &trans &trans &rgb_ug RGB_TOG &ptk PTAG_ADJ_SAT
+                &ptk PTAG_ADJ_BRT &ptk PTAG_ADJ_OLED &trans &trans
                 &trans &trans &trans
 
-                /* LCtrl A S D F 6 Y K L ; ' Enter Up(brightness +) */
+                /* LCtrl A S D(tap: clear this profile, hold: clear all) F 6 Y(RGB effect) K L ; ' Enter Up */
+                &trans &trans &trans &bt_clear_hold 0 0
+                &trans &trans &rgb_ug RGB_EFF &trans
                 &trans &trans &trans &trans
-                &trans &trans &trans &trans
-                &trans &trans &trans &trans
-                &rgb_ug RGB_BRI
+                &trans
 
-                /* LShift Z X C V T H J M , . / RShift Down(brightness -) */
+                /* LShift Z X C V T H J M , . / RShift Down */
                 &trans &trans &trans &trans
                 &trans &trans &trans &trans
                 &trans &trans &trans &trans
-                &trans &rgb_ug RGB_BRD
+                &trans &trans
 
                 /* Enter LGui LAlt LSpace G Y B N RSpace Fn1 Fn2 Left Right */
                 &trans &trans &trans &trans
                 &trans &trans &trans &trans
-                &trans &trans &trans &ptk PTAG_OLED_DOWN
-                &ptk PTAG_OLED_UP
+                &trans &trans &trans &trans
+                &trans
             >;
 
-            sensor-bindings = <&rgb_encoder>;
+            sensor-bindings = <&brt_enc>;
         };
 
         name_layer {
@@ -194,6 +216,51 @@
                 &ptk SPACE   &none       &none
                 &ptk LEFT    &ptk RIGHT
             >;
+        };
+
+        adjust_layer {
+            display-name = "Adjust";
+
+            /* Active for 2 s after the last change (see src/ptag.c). Everything falls through
+               to the layers below except: Left/Right = fine -/+, Down/Up = coarse -/+,
+               encoder push = coarse while turning. */
+            bindings = <
+                /* Esc F1 F2 F3 F4 F5 F8 F9 F10 F11 F12 PrtSc Delete Encoder */
+                &trans &trans &trans &trans
+                &trans &trans &trans &trans
+                &trans &trans &trans &trans
+                &trans &ptk PTAG_ADJ_COARSE_HOLD
+
+                &trans &trans &trans &trans
+                &trans &trans &trans &trans
+                &trans &trans &trans &trans
+                &trans &trans
+
+                &trans &trans &trans &trans
+                &trans &trans &trans &trans
+                &trans &trans &trans &trans
+                &trans &trans &trans
+
+                /* ... Enter Up(coarse +) */
+                &trans &trans &trans &trans
+                &trans &trans &trans &trans
+                &trans &trans &trans &trans
+                &ptk PTAG_ADJ_COARSE_INC
+
+                /* ... RShift Down(coarse -) */
+                &trans &trans &trans &trans
+                &trans &trans &trans &trans
+                &trans &trans &trans &trans
+                &trans &ptk PTAG_ADJ_COARSE_DEC
+
+                /* ... Fn2 Left(fine -) Right(fine +) */
+                &trans &trans &trans &trans
+                &trans &trans &trans &trans
+                &trans &trans &trans &ptk PTAG_ADJ_DEC
+                &ptk PTAG_ADJ_INC
+            >;
+
+            sensor-bindings = <&adj_enc>;
         };
 
         extra2 {

@@ -8,18 +8,54 @@
 #define PTAG_NAME_LEN 12
 
 /* Special parameters for &ptk (not HID keycodes). */
-#define PTAG_CMD_EDIT 0x000F0001      /* start editing the active profile's name */
-#define PTAG_CMD_OLED_DOWN 0x000F0002 /* OLED darker */
-#define PTAG_CMD_OLED_UP 0x000F0003   /* OLED brighter */
+#define PTAG_CMD_EDIT 0x000F0001 /* start editing the active profile's name */
 
-/* Current OLED contrast (SSD1306 register value), restored from settings. */
+/* Adjust mode: enter with an item, then change the value (Left/Right = fine, Up/Down = coarse,
+ * encoder = fine, encoder pushed while turning = coarse). */
+#define PTAG_CMD_ADJ_HUE 0x000F0010
+#define PTAG_CMD_ADJ_SAT 0x000F0011
+#define PTAG_CMD_ADJ_BRT 0x000F0012
+#define PTAG_CMD_ADJ_OLED 0x000F0013
+#define PTAG_CMD_ADJ_DEC 0x000F0014        /* fine - */
+#define PTAG_CMD_ADJ_INC 0x000F0015        /* fine + */
+#define PTAG_CMD_ADJ_COARSE_DEC 0x000F0016 /* coarse - */
+#define PTAG_CMD_ADJ_COARSE_INC 0x000F0017 /* coarse + */
+#define PTAG_CMD_ADJ_ROT_DEC 0x000F0018    /* encoder turned: fine, or coarse while pushed */
+#define PTAG_CMD_ADJ_ROT_INC 0x000F0019
+#define PTAG_CMD_ADJ_COARSE_HOLD 0x000F001A /* encoder pushed (held = coarse) */
+#define PTAG_CMD_BRT_ROT_DEC 0x000F001B     /* Fn1 + encoder: enter RGB brightness, then step */
+#define PTAG_CMD_BRT_ROT_INC 0x000F001C
+#define PTAG_CMD_BOUNDARY 0x000F0020 /* show the two-colour boundary test screen */
+
+enum ptag_adjust_item {
+    PTAG_ADJ_HUE,
+    PTAG_ADJ_SAT,
+    PTAG_ADJ_BRT,
+    PTAG_ADJ_OLED,
+    PTAG_ADJ_COUNT,
+};
+
+struct ptag_adjust_view {
+    bool active;
+    int item; /* enum ptag_adjust_item */
+    int value;
+    int max;
+};
+
+/* Current OLED contrast (SSD1306 register value 0-255), restored from settings. */
 uint8_t ptag_contrast(void);
-
-/* Current brightness as a step (1-based) of `*total` steps, for the screen. */
-int ptag_brightness_step(int *total);
 
 /* Set the OLED contrast; implemented by the widget (runs on the display work queue). */
 void ptag_apply_contrast(uint8_t value);
+
+/* Adjust mode state for the screen (implemented by ptag.c). */
+void ptag_adjust_snapshot(struct ptag_adjust_view *view);
+
+/* Called by ptag.c when the adjust mode changed or its value moved (implemented by the widget). */
+void ptag_adjust_notify(void);
+
+/* Show the boundary test screen for a while (implemented by the widget). */
+void ptag_boundary_show(void);
 
 struct ptag_view {
     bool editing;

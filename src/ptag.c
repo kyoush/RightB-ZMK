@@ -21,6 +21,9 @@
 #include <zmk/behavior.h>
 #include <zmk/keymap.h>
 #include <zmk/ble.h>
+#if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW)
+#include <zmk/rgb_underglow.h>
+#endif
 
 #include <ptag.h>
 
@@ -45,6 +48,7 @@ static bool shift_held;
 
 struct ptag_config {
     int edit_layer;
+    int adjust_layer;
 };
 
 static int active_profile(void) {
@@ -64,56 +68,154 @@ void ptag_snapshot(struct ptag_view *view) {
     k_mutex_unlock(&ptag_lock);
 }
 
-/* OLED brightness: 8 steps of the SSD1306 contrast register, changed with Fn1 + Left/Right. */
-static const uint8_t contrast_levels[] = {0x08, 0x18, 0x30, 0x50, 0x70, 0x98, 0xC8, 0xFF};
-#define CONTRAST_LEVEL_COUNT ARRAY_SIZE(contrast_levels)
-#define CONTRAST_LEVEL_DEFAULT 4
-static uint8_t contrast_level = CONTRAST_LEVEL_DEFAULT;
+/* OLED brightness: the SSD1306 contrast register itself (0-255), changed in the adjust mode. */
+#define CONTRAST_DEFAULT 0x70
+static uint8_t oled_contrast = CONTRAST_DEFAULT;
 
 uint8_t ptag_contrast(void) {
-    return contrast_levels[contrast_level];
-}
-
-int ptag_brightness_step(int *total) {
-    *total = CONTRAST_LEVEL_COUNT;
-    return contrast_level + 1;
+    return oled_contrast;
 }
 
 /* Writing flash on every key press would wear it out: save once, after the last change,
  * with the same debounce ZMK uses for its other settings (CONFIG_ZMK_SETTINGS_SAVE_DEBOUNCE). */
 static void save_contrast_work_cb(struct k_work *work) {
-    uint8_t level = contrast_level;
-    int rc = settings_save_one("rightb_ptag/bri", &level, sizeof(level));
+    uint8_t level = oled_contrast;
+    int rc = settings_save_one("rightb_ptag/oled", &level, sizeof(level));
     if (rc < 0) {
         LOG_ERR("ptag: failed to save brightness (%d)", rc);
     }
 }
 static K_WORK_DELAYABLE_DEFINE(save_contrast_work, save_contrast_work_cb);
 
-static void change_contrast(int delta) {
-    int next = (int)contrast_level + delta;
-    if (next < 0 || next >= (int)CONTRAST_LEVEL_COUNT) {
+/* ---- Adjust mode: hue / saturation / brightness of the RGB LEDs and the OLED brightness ---- */
+
+#define ADJ_TIMEOUT_MS 2000
+#define ADJ_STEP_COARSE_RGB 10
+#define ADJ_STEP_COARSE_HUE 15
+#define ADJ_STEP_COARSE_OLED 16
+
+static int adj_item = -1; /* -1: not in the adjust mode */
+static int adj_layer = -1;
+static bool adj_coarse_held;
+
+static void adj_timeout_cb(struct k_work *work) {
+    k_mutex_lock(&ptag_lock, K_FOREVER);
+    adj_item = -1;
+    adj_coarse_held = false;
+    int layer = adj_layer;
+    k_mutex_unlock(&ptag_lock);
+    if (layer >= 0) {
+        zmk_keymap_layer_deactivate(layer, false);
+    }
+#if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
+    ptag_adjust_notify();
+#endif
+}
+static K_WORK_DELAYABLE_DEFINE(adj_timeout_work, adj_timeout_cb);
+
+static int adj_max(int item) {
+    switch (item) {
+    case PTAG_ADJ_HUE:
+        return 359;
+    case PTAG_ADJ_SAT:
+    case PTAG_ADJ_BRT:
+        return 100;
+    default:
+        return 255;
+    }
+}
+
+static int adj_value(int item) {
+#if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW)
+    switch (item) {
+    case PTAG_ADJ_HUE:
+        return zmk_rgb_underglow_calc_hue(0).h;
+    case PTAG_ADJ_SAT:
+        return zmk_rgb_underglow_calc_sat(0).s;
+    case PTAG_ADJ_BRT:
+        return zmk_rgb_underglow_calc_brt(0).b;
+    default:
+        break;
+    }
+#endif
+    return oled_contrast;
+}
+
+void ptag_adjust_snapshot(struct ptag_adjust_view *view) {
+    k_mutex_lock(&ptag_lock, K_FOREVER);
+    view->active = adj_item >= 0;
+    view->item = adj_item >= 0 ? adj_item : 0;
+    k_mutex_unlock(&ptag_lock);
+    view->max = adj_max(view->item);
+    view->value = adj_value(view->item);
+}
+
+static void adj_enter(int item, int layer) {
+    k_mutex_lock(&ptag_lock, K_FOREVER);
+    bool was_off = adj_item < 0;
+    adj_item = item;
+    adj_layer = layer;
+    k_mutex_unlock(&ptag_lock);
+    if (was_off) {
+        zmk_keymap_layer_activate(layer, false);
+    }
+    k_work_reschedule(&adj_timeout_work, K_MSEC(ADJ_TIMEOUT_MS));
+#if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
+    ptag_adjust_notify();
+#endif
+}
+
+/* dir: -1 or +1. */
+static void adj_step(int dir, bool coarse) {
+    k_mutex_lock(&ptag_lock, K_FOREVER);
+    int item = adj_item;
+    k_mutex_unlock(&ptag_lock);
+    if (item < 0) {
         return;
     }
-    contrast_level = next;
-    k_work_reschedule(&save_contrast_work, K_MSEC(CONFIG_ZMK_SETTINGS_SAVE_DEBOUNCE));
+    switch (item) {
+#if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW)
+    case PTAG_ADJ_HUE:
+        zmk_rgb_underglow_change_hue(dir * (coarse ? ADJ_STEP_COARSE_HUE : 1));
+        break;
+    case PTAG_ADJ_SAT:
+        zmk_rgb_underglow_change_sat(dir * (coarse ? ADJ_STEP_COARSE_RGB : 1));
+        break;
+    case PTAG_ADJ_BRT:
+        zmk_rgb_underglow_change_brt(dir * (coarse ? ADJ_STEP_COARSE_RGB : 1));
+        break;
+#endif
+    case PTAG_ADJ_OLED: {
+        int next = (int)oled_contrast + dir * (coarse ? ADJ_STEP_COARSE_OLED : 1);
+        oled_contrast = CLAMP(next, 0, 255);
+        k_work_reschedule(&save_contrast_work, K_MSEC(CONFIG_ZMK_SETTINGS_SAVE_DEBOUNCE));
 #if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
-    ptag_apply_contrast(ptag_contrast());
+        ptag_apply_contrast(oled_contrast);
+#endif
+        break;
+    }
+    default:
+        break;
+    }
+    k_work_reschedule(&adj_timeout_work, K_MSEC(ADJ_TIMEOUT_MS));
+#if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
+    ptag_adjust_notify();
 #endif
 }
 
 static int ptag_settings_set(const char *name, size_t len, settings_read_cb read_cb,
                              void *cb_arg) {
-    if (strcmp(name, "bri") == 0) {
-        uint8_t level = 0;
+    if (strcmp(name, "oled") == 0) {
+        uint8_t level = CONTRAST_DEFAULT;
         int rc = read_cb(cb_arg, &level, MIN(len, sizeof(level)));
         if (rc < 0) {
             return rc;
         }
-        if (level < CONTRAST_LEVEL_COUNT) {
-            contrast_level = level;
-        }
+        oled_contrast = level;
         return 0;
+    }
+    if (strcmp(name, "bri") == 0) {
+        return 0; /* old 8-step setting: ignored */
     }
     if (name[0] < '0' || name[0] >= '0' + PTAG_MAX_PROFILES || name[1] != '\0') {
         return -ENOENT;
@@ -202,9 +304,51 @@ static int ptk_pressed(struct zmk_behavior_binding *binding,
         return ZMK_BEHAVIOR_OPAQUE;
     }
 
-    if (param == PTAG_CMD_OLED_DOWN || param == PTAG_CMD_OLED_UP) {
-        change_contrast(param == PTAG_CMD_OLED_UP ? 1 : -1);
+    switch (param) {
+    case PTAG_CMD_ADJ_HUE:
+        adj_enter(PTAG_ADJ_HUE, cfg->adjust_layer);
         return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_ADJ_SAT:
+        adj_enter(PTAG_ADJ_SAT, cfg->adjust_layer);
+        return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_ADJ_BRT:
+        adj_enter(PTAG_ADJ_BRT, cfg->adjust_layer);
+        return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_ADJ_OLED:
+        adj_enter(PTAG_ADJ_OLED, cfg->adjust_layer);
+        return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_ADJ_DEC:
+        adj_step(-1, false);
+        return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_ADJ_INC:
+        adj_step(1, false);
+        return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_ADJ_COARSE_DEC:
+        adj_step(-1, true);
+        return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_ADJ_COARSE_INC:
+        adj_step(1, true);
+        return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_ADJ_ROT_DEC:
+    case PTAG_CMD_ADJ_ROT_INC:
+        adj_step(param == PTAG_CMD_ADJ_ROT_INC ? 1 : -1, adj_coarse_held);
+        return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_ADJ_COARSE_HOLD:
+        adj_coarse_held = true;
+        k_work_reschedule(&adj_timeout_work, K_MSEC(ADJ_TIMEOUT_MS));
+        return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_BRT_ROT_DEC:
+    case PTAG_CMD_BRT_ROT_INC:
+        adj_enter(PTAG_ADJ_BRT, cfg->adjust_layer);
+        adj_step(param == PTAG_CMD_BRT_ROT_INC ? 1 : -1, false);
+        return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_BOUNDARY:
+#if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
+        ptag_boundary_show();
+#endif
+        return ZMK_BEHAVIOR_OPAQUE;
+    default:
+        break;
     }
 
     if (!editing) {
@@ -259,6 +403,10 @@ static int ptk_pressed(struct zmk_behavior_binding *binding,
 
 static int ptk_released(struct zmk_behavior_binding *binding,
                         struct zmk_behavior_binding_event event) {
+    if (binding->param1 == PTAG_CMD_ADJ_COARSE_HOLD) {
+        adj_coarse_held = false;
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
     uint16_t id = binding->param1 & 0xFFFF;
     if (binding->param1 != PTAG_CMD_EDIT && (id == HID_LSHIFT || id == HID_RSHIFT)) {
         shift_held = false;
@@ -274,6 +422,7 @@ static const struct behavior_driver_api ptk_driver_api = {
 #define PTK_INST(n)                                                                                \
     static const struct ptag_config ptag_config_##n = {                                            \
         .edit_layer = DT_INST_PROP(n, edit_layer),                                                 \
+        .adjust_layer = DT_INST_PROP(n, adjust_layer),                                             \
     };                                                                                             \
     BEHAVIOR_DT_INST_DEFINE(n, NULL, NULL, NULL, &ptag_config_##n, POST_KERNEL,                    \
                             CONFIG_KERNEL_INIT_PRIORITY_DEFAULT, &ptk_driver_api);
