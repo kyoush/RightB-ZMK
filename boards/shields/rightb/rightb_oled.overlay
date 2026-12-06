@@ -2,8 +2,8 @@
 // XIAO nRF52840(Sense ではない版)の表面にある、マイク用のパッド(マイクは載っていない)を流用する。
 //   パッドの位置(USB を上にして表面を見たとき、右下の角の右列): 上 = P0.16、中 = P1.00、下 = P1.10。左列の 3 つは GND。
 //   SDA = P0.16、SCL = P1.00、RES(リセット)= P1.10。
-// OLED 側の設定(Waveshare の wiki の表より): R1 を外す(NC)と I2C。R2 に 0Ω(ショート)で I2C アドレスは 0x3C(DC が GND になる)。
-//   R2 を付けない(NC)と 0x3D。R2 をショートしたら、DC に電源をつなぐな。
+// OLED 側の設定(Waveshare の wiki の表より): R1 を外す(NC)と I2C。R2 も NC のとき I2C アドレスは 0x3D(0x3D のとき何か表示された)。
+//   R2 に 0Ω(ショート)だと 0x3C(0x3C では真っ黒だった)。ショートしたら、DC に電源をつなぐな。
 //   CS と DC は I2C では未接続(NC)。
 // 使い方: build.yaml で shield に rightb_oled を足す(rightb と一緒に)。
 #include <dt-bindings/gpio/gpio.h>
@@ -48,9 +48,9 @@
     pinctrl-names = "default", "sleep";
     clock-frequency = <I2C_BITRATE_STANDARD>;
 
-    oled: ssd1306@3c {
+    oled: ssd1306@3d {
         compatible = "solomon,ssd1306fb";
-        reg = <0x3c>;
+        reg = <0x3d>;
         reset-gpios = <&gpio1 10 GPIO_ACTIVE_LOW>;
         width = <128>;
         height = <64>;
