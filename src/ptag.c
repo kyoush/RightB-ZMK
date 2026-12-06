@@ -381,11 +381,6 @@ static int ptk_pressed(struct zmk_behavior_binding *binding,
         }
 #endif
         return ZMK_BEHAVIOR_OPAQUE;
-    case PTAG_CMD_BOUNDARY:
-#if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
-        ptag_boundary_show();
-#endif
-        return ZMK_BEHAVIOR_OPAQUE;
     default:
         break;
     }

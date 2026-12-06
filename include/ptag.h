@@ -27,7 +27,6 @@
 #define PTAG_CMD_BRT_ROT_INC 0x000F001C
 #define PTAG_CMD_ADJ_EXIT 0x000F001D        /* leave the adjust mode now */
 #define PTAG_CMD_OUT_BLE 0x000F0021  /* output: BLE (and tell the user if it is not connected) */
-#define PTAG_CMD_BOUNDARY 0x000F0020 /* show the two-colour boundary test screen */
 
 enum ptag_adjust_item {
     PTAG_ADJ_HUE,
@@ -58,9 +57,6 @@ void ptag_adjust_notify(void);
 
 /* Show a short message in the middle of the screen for 3 s (implemented by the widget). */
 void ptag_notice_show(const char *msg);
-
-/* Show the boundary test screen for a while (implemented by the widget). */
-void ptag_boundary_show(void);
 
 struct ptag_view {
     bool editing;

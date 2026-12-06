@@ -25,7 +25,6 @@
 #define PTAG_BRT_ROT_INC 0x000F001C
 #define PTAG_ADJ_EXIT 0x000F001D
 #define PTAG_OUT_BLE 0x000F0021
-#define PTAG_BOUNDARY 0x000F0020
 
 / {
     // Define a default keymap here.
@@ -142,8 +141,8 @@
                 &soft_off_hold &trans
 
                 /* ` 1 2 3 4 F6 F7 8 9 0 - = Backspace Home
-                   ` 1 2 = USB / BLE / toggle, 3 = two-colour boundary test, 8 = RGB brightness adjust */
-                &out OUT_USB      &ptk PTAG_OUT_BLE      &out OUT_TOG      &ptk PTAG_BOUNDARY
+                   ` 1 2 = USB / BLE / toggle, 8 = RGB brightness adjust */
+                &out OUT_USB      &ptk PTAG_OUT_BLE      &out OUT_TOG      &trans
                 &trans            &trans            &trans            &ptk PTAG_ADJ_BRT
                 &trans            &trans            &trans            &trans
                 &trans            &trans

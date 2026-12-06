@@ -74,11 +74,6 @@ static lv_obj_t *adj_value;
 static lv_obj_t *adj_meter;
 LV_DRAW_BUF_DEFINE_STATIC(meter_buf, ADJ_W, METER_H, LV_COLOR_FORMAT_I1);
 
-static lv_obj_t *bd_cont;
-static lv_obj_t *bd_canvas;
-LV_DRAW_BUF_DEFINE_STATIC(bd_buf, ADJ_W, ADJ_H, LV_COLOR_FORMAT_I1);
-#define BOUNDARY_HIDE_MS 10000
-
 static const char *const adj_titles[PTAG_ADJ_COUNT] = {
     [PTAG_ADJ_HUE] = "RGB hue",
     [PTAG_ADJ_SAT] = "RGB saturation",
@@ -159,29 +154,6 @@ void ptag_adjust_notify(void) {
     }
 }
 
-static void boundary_hide_cb(struct k_work *work) {
-    if (bd_cont != NULL) {
-        lv_obj_add_flag(bd_cont, LV_OBJ_FLAG_HIDDEN);
-    }
-}
-static K_WORK_DELAYABLE_DEFINE(boundary_hide_work, boundary_hide_cb);
-
-static void boundary_show_cb(struct k_work *work) {
-    if (bd_cont == NULL) {
-        return;
-    }
-    lv_obj_clear_flag(bd_cont, LV_OBJ_FLAG_HIDDEN);
-    k_work_reschedule_for_queue(zmk_display_work_q(), &boundary_hide_work,
-                                K_MSEC(BOUNDARY_HIDE_MS));
-}
-K_WORK_DEFINE(boundary_show_work, boundary_show_cb);
-
-void ptag_boundary_show(void) {
-    if (zmk_display_is_initialized() && bd_cont != NULL) {
-        k_work_submit_to_queue(zmk_display_work_q(), &boundary_show_work);
-    }
-}
-
 static lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font, int y) {
     lv_obj_t *l = lv_label_create(parent);
     lv_obj_set_style_text_font(l, font, LV_PART_MAIN);
@@ -224,27 +196,6 @@ static void adjust_screens_init(lv_obj_t *parent, lv_obj_t *text_ref) {
     adj_meter = make_canvas(adj_cont, &meter_buf, METER_Y, fg32);
     lv_obj_t *hint = make_label(adj_cont, &xmisc_5x7, 53);
     lv_label_set_text(hint, "rotate encoder");
-
-    /* Boundary test: lines at rows 16, 32 and 48 (the yellow/blue boundary is expected at 48
-     * when the screen is upside down) and 8-row ticks. */
-    LV_DRAW_BUF_INIT_STATIC(bd_buf);
-    bd_cont = make_overlay(parent, bg);
-    bd_canvas = make_canvas(bd_cont, &bd_buf, 0, fg32);
-    canvas_clear(bd_canvas);
-    for (int y = 0; y < ADJ_H; y += 8) {
-        int len = (y % 16 == 0) ? 128 : 6;
-        for (int x = 0; x < len; x += (len == 128 ? 2 : 1)) {
-            px(bd_canvas, x, y, true);
-            px(bd_canvas, ADJ_W - 1 - x, y, len != 128);
-        }
-    }
-    lv_obj_invalidate(bd_canvas);
-    lv_obj_t *l16 = make_label(bd_cont, &xmisc_5x7, 9);
-    lv_label_set_text(l16, "16");
-    lv_obj_t *l32 = make_label(bd_cont, &xmisc_5x7, 25);
-    lv_label_set_text(l32, "32");
-    lv_obj_t *l48 = make_label(bd_cont, &xmisc_5x7, 41);
-    lv_label_set_text(l48, "48 (boundary?)");
 }
 
 static lv_obj_t *top_tok[6]; /* USB, 1..5 */
@@ -410,7 +361,7 @@ static void update_cb(struct ptag_widget_state s) {
     top_draw(&s.top);
 
     if (s.editing) {
-        snprintf(mid, sizeof(mid), "BT%d name:\n%s", s.edit_profile + 1, s.text);
+        snprintf(mid, sizeof(mid), "BT%d name:", s.edit_profile + 1);
     } else if (notice) {
         snprintf(mid, sizeof(mid), "%s", notice_text);
     } else {
@@ -418,7 +369,9 @@ static void update_cb(struct ptag_widget_state s) {
     }
 
     if (s.editing) {
-        bottom[0] = '\0'; /* the editor needs the room */
+        /* The typed name goes in the bottom 16 rows (yellow): on a line across the boundary at
+         * row 48 it would be half blue, half yellow. */
+        snprintf(bottom, sizeof(bottom), "%s", s.text);
     } else if (s.layer_name != NULL && s.layer_name[0] != 0) {
         snprintf(bottom, sizeof(bottom), "%s", s.layer_name);
     } else {
@@ -426,7 +379,7 @@ static void update_cb(struct ptag_widget_state s) {
     }
 
     /* Every change makes LVGL redraw and resend the panel over I2C: touch nothing that is the same. */
-    int name_y = s.editing ? 26 : 30;
+    int name_y = 30;
     if (lv_obj_get_y(name_label) != name_y) {
         lv_obj_set_y(name_label, name_y);
     }
@@ -516,7 +469,6 @@ int ptag_widget_init(lv_obj_t *parent) {
     lv_obj_set_pos(top_inv_label, tok_x[0], TOP_TEXT_Y);
     lv_label_set_text(top_inv_label, "");
     lv_obj_move_foreground(adj_cont);
-    lv_obj_move_foreground(bd_cont);
 
     widget_ptag_init();
     k_work_reschedule_for_queue(zmk_display_work_q(), &tick_work, K_MSEC(SLOW_TICK_MS));
