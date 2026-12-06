@@ -22,3 +22,6 @@ include:
   - board: xiao_ble/nrf52840/zmk
     shield: rightb rgbled_adapter
     artifact-name: rightb
+  - board: xiao_ble/nrf52840/zmk
+    shield: rightb rgbled_adapter rightb_oled
+    artifact-name: rightb_oled
