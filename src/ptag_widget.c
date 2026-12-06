@@ -86,11 +86,23 @@ static const char *const adj_titles[PTAG_ADJ_COUNT] = {
     [PTAG_ADJ_OLED] = "OLED brightness",
 };
 
+/* Write a pixel of a 1-bit canvas straight into its buffer. lv_canvas_set_px() would mark the
+ * object dirty for every pixel (thousands of times per redraw): whoever draws calls
+ * lv_obj_invalidate() once when it is done. */
 static void px(lv_obj_t *canvas, int x, int y, bool on) {
-    if (x < 0 || y < 0 || x >= ADJ_W) {
+    lv_draw_buf_t *buf = lv_canvas_get_draw_buf(canvas);
+    if (x < 0 || y < 0 || x >= ADJ_W || y >= (int)buf->header.h) {
         return;
     }
-    lv_canvas_set_px(canvas, x, y, on ? lv_color_white() : lv_color_black(), LV_OPA_COVER);
+    uint8_t *byte = lv_draw_buf_goto_xy(buf, x, y);
+    uint8_t mask = 0x80 >> (x & 7);
+    *byte = on ? (*byte | mask) : (*byte & ~mask);
+}
+
+/* Clear a whole canvas at once (a per-pixel loop took 7 ms for the top row). */
+static void canvas_clear(lv_obj_t *canvas) {
+    lv_draw_buf_t *buf = lv_canvas_get_draw_buf(canvas);
+    memset(lv_draw_buf_goto_xy(buf, 0, 0), 0, (size_t)buf->header.stride * buf->header.h);
 }
 
 static void rect(lv_obj_t *canvas, int x, int y, int w, int h, bool on) {
@@ -105,7 +117,7 @@ static void rect(lv_obj_t *canvas, int x, int y, int w, int h, bool on) {
  * 128 steps. Lit dot = 2x2 px, dot not reached yet = 1 px. */
 static void meter_draw(int value, int max) {
     int lit = max > 0 ? (value * METER_STEPS + max / 2) / max : 0;
-    rect(adj_meter, 0, 0, ADJ_W, METER_H, false);
+    canvas_clear(adj_meter);
     for (int slot = 0; slot < METER_SLOTS; slot++) {
         for (int k = 0; k < 8; k++) {
             int row = 3 - (k / 2);
@@ -119,6 +131,7 @@ static void meter_draw(int value, int max) {
             }
         }
     }
+    lv_obj_invalidate(adj_meter);
 }
 
 static void adjust_work_cb(struct k_work *work) {
@@ -217,7 +230,7 @@ static void adjust_screens_init(lv_obj_t *parent, lv_obj_t *text_ref) {
     LV_DRAW_BUF_INIT_STATIC(bd_buf);
     bd_cont = make_overlay(parent, bg);
     bd_canvas = make_canvas(bd_cont, &bd_buf, 0, fg32);
-    rect(bd_canvas, 0, 0, ADJ_W, ADJ_H, false);
+    canvas_clear(bd_canvas);
     for (int y = 0; y < ADJ_H; y += 8) {
         int len = (y % 16 == 0) ? 128 : 6;
         for (int x = 0; x < len; x += (len == 128 ? 2 : 1)) {
@@ -225,6 +238,7 @@ static void adjust_screens_init(lv_obj_t *parent, lv_obj_t *text_ref) {
             px(bd_canvas, ADJ_W - 1 - x, y, len != 128);
         }
     }
+    lv_obj_invalidate(bd_canvas);
     lv_obj_t *l16 = make_label(bd_cont, &xmisc_5x7, 9);
     lv_label_set_text(l16, "16");
     lv_obj_t *l32 = make_label(bd_cont, &xmisc_5x7, 25);
@@ -233,7 +247,7 @@ static void adjust_screens_init(lv_obj_t *parent, lv_obj_t *text_ref) {
     lv_label_set_text(l48, "48 (boundary?)");
 }
 
-static lv_obj_t *top_label;
+static lv_obj_t *top_tok[6]; /* USB, 1..5 */
 static lv_obj_t *top_canvas;
 static lv_obj_t *top_inv_label; /* the number in use, in the background colour */
 static lv_obj_t *name_label;
@@ -241,13 +255,15 @@ static lv_obj_t *layer_label;
 
 #define TOP_H 26
 #define TOP_PROFILES 5
-#define TOP_TEXT_X 1
+#define BT_LABEL_X 32
 #define TOP_TEXT_Y 7
-#define CHAR_W 8
 LV_DRAW_BUF_DEFINE_STATIC(top_buf, ADJ_W, TOP_H, LV_COLOR_FORMAT_I1);
 
-/* Character cell of each token in "USB BT 1 2 3 4 5". */
-static const uint8_t token_cell[1 + TOP_PROFILES] = {0, 7, 9, 11, 13, 15};
+/* Left edge and width of USB and the numbers 1..5 (the font is 8 px per character). The row is
+ * 3 px from the left and 4 px from the right edge, so the frames around the ends stay on screen. */
+static const uint8_t tok_x[1 + TOP_PROFILES] = {4, 55, 70, 85, 100, 115};
+static const uint8_t tok_w[1 + TOP_PROFILES] = {24, 8, 8, 8, 8, 8};
+static const char *const tok_text[1 + TOP_PROFILES] = {"USB", "1", "2", "3", "4", "5"};
 
 struct top_view {
     int8_t output;   /* -1 none, 0 USB, 1..TOP_PROFILES = BT profile in use */
@@ -338,31 +354,31 @@ static void top_draw(const struct top_view *t) {
      *   frame            selected profile   filled box   in use (number drawn in the
      *                                                    background colour by inv_label)
      * While the selected profile blinks, all of its marks and its number are off. */
-    char text[24] = "USB BT 1 2 3 4 5";
-    char inv[24] = "                ";
+    int inv_k = -1;
     for (int k = 0; k <= TOP_PROFILES; k++) {
-        int c = token_cell[k], n = (k == 0 ? 3 : 1);
         bool hidden = t->blink_off && k == t->selected;
-        if (hidden) {
-            memset(&text[c], ' ', n);
-        } else if (k == t->output) {
-            memcpy(&inv[c], &text[c], n);
+        const char *want = hidden ? "" : tok_text[k];
+        if (strcmp(lv_label_get_text(top_tok[k]), want) != 0) {
+            lv_label_set_text(top_tok[k], want);
+        }
+        if (!hidden && k == t->output) {
+            inv_k = k;
         }
     }
-    if (strcmp(lv_label_get_text(top_label), text) != 0) {
-        lv_label_set_text(top_label, text);
-    }
-    if (strcmp(lv_label_get_text(top_inv_label), inv) != 0) {
-        lv_label_set_text(top_inv_label, inv);
+    if (inv_k >= 0) {
+        lv_obj_set_x(top_inv_label, tok_x[inv_k]);
+        lv_label_set_text(top_inv_label, tok_text[inv_k]);
+    } else {
+        lv_label_set_text(top_inv_label, "");
     }
 
-    rect(top_canvas, 0, 0, ADJ_W, TOP_H, false);
+    canvas_clear(top_canvas);
     for (int k = 0; k <= TOP_PROFILES; k++) {
         if (t->blink_off && k == t->selected) {
             continue;
         }
-        int w = (k == 0 ? 3 : 1) * CHAR_W;
-        int x = TOP_TEXT_X + token_cell[k] * CHAR_W;
+        int w = tok_w[k];
+        int x = tok_x[k];
         int cx = x + w / 2 - 1; /* left of the 3 px dot */
         int state = k == 0 ? (t->usb_on ? 2 : 0) : t->bt[k - 1];
         if (state == 2) {
@@ -383,6 +399,7 @@ static void top_draw(const struct top_view *t) {
             rect(top_canvas, x + w, 6, 1, 18, true);
         }
     }
+    lv_obj_invalidate(top_canvas);
 }
 
 static void update_cb(struct ptag_widget_state s) {
@@ -464,9 +481,16 @@ static void blink_burst(void) {
 }
 
 int ptag_widget_init(lv_obj_t *parent) {
-    top_label = lv_label_create(parent);
-    lv_obj_set_style_text_font(top_label, &terminus_14v, LV_PART_MAIN);
-    lv_obj_set_pos(top_label, TOP_TEXT_X, TOP_TEXT_Y);
+    for (int k = 0; k <= TOP_PROFILES; k++) {
+        top_tok[k] = lv_label_create(parent);
+        lv_obj_set_style_text_font(top_tok[k], &terminus_14v, LV_PART_MAIN);
+        lv_obj_set_pos(top_tok[k], tok_x[k], TOP_TEXT_Y);
+        lv_label_set_text(top_tok[k], tok_text[k]);
+    }
+    lv_obj_t *bt_label = lv_label_create(parent);
+    lv_obj_set_style_text_font(bt_label, &terminus_14v, LV_PART_MAIN);
+    lv_obj_set_pos(bt_label, BT_LABEL_X, TOP_TEXT_Y);
+    lv_label_set_text(bt_label, "BT");
 
     name_label = lv_label_create(parent);
     lv_obj_set_style_text_font(name_label, &terminus_14v, LV_PART_MAIN);
@@ -489,7 +513,7 @@ int ptag_widget_init(lv_obj_t *parent) {
     lv_obj_set_style_text_font(top_inv_label, &terminus_14v, LV_PART_MAIN);
     lv_obj_set_style_text_color(top_inv_label, lv_obj_get_style_bg_color(parent, LV_PART_MAIN),
                                 LV_PART_MAIN);
-    lv_obj_set_pos(top_inv_label, TOP_TEXT_X, TOP_TEXT_Y);
+    lv_obj_set_pos(top_inv_label, tok_x[0], TOP_TEXT_Y);
     lv_label_set_text(top_inv_label, "");
     lv_obj_move_foreground(adj_cont);
     lv_obj_move_foreground(bd_cont);
