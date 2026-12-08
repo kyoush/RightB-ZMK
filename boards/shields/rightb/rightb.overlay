@@ -136,7 +136,7 @@
         compatible = "zmk,gpio-595";
         status = "okay";
         gpio-controller;
-        spi-max-frequency = <4000000>;   // 4 MHz
+        spi-max-frequency = <8000000>;   // 8 MHz (the maximum of this SPI)
         reg = <0>;
         #gpio-cells = <2>;
         ngpios = <16>;
