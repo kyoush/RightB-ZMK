@@ -79,6 +79,15 @@
                 compatible = "keypaw,rgb-matrix-solid";
                 color = <0xFF8000>;
             };
+            /* 押したキーだけが光り、ふわっと消える。ほかのキーは消灯。
+             * 保存済みの選択番号がずれないように末尾に置く。 */
+            fx_fade {
+                compatible = "keypaw,rgb-matrix-reactive";
+                color = <0x00A0FF>;
+                duration = <1500>;
+                background-brightness = <0>;
+                multi;
+            };
         };
 
         /* ここから下は状態の表示。後に書いたものが上に重なる。 */
