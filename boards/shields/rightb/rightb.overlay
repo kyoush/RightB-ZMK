@@ -22,6 +22,10 @@
         // and the row-gpios to GPIO_ACTIVE_HIGH.
         diode-direction = "col2row";
         wakeup-source;
+        // While a key is held, the matrix is scanned every this many ms (default 1). Each scan is 28 SPI
+        // writes to the shift register: at 1 ms that took 45-80 % of the CPU and delayed the RGB matrix.
+        // The debounce times stay 5 ms.
+        debounce-scan-period-ms = <5>;
 
         // Replace these comments with the GPIO pins in the matrix.
         // See https://zmk.dev/docs/development/hardware-integration/new-shield#shield-overlays
