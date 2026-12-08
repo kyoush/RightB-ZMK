@@ -116,6 +116,7 @@ static const char *const adj_titles[PTAG_ADJ_COUNT] = {
     [PTAG_ADJ_OLED] = "OLED brightness",
     [PTAG_ADJ_SPEED] = "RGB speed",
     [PTAG_ADJ_POWER] = "Power off",
+    [PTAG_ADJ_BOOT] = "Bootloader",
 };
 
 /* Write a pixel of a 1-bit canvas straight into its buffer. lv_canvas_set_px() would mark the
@@ -264,9 +265,16 @@ static void adjust_work_cb(struct k_work *work) {
         } else {
             snprintf(buf, sizeof(buf), "%d/%d", v.value, v.max);
         }
-    } else if (v.item == PTAG_ADJ_POWER) {
-        lv_label_set_text(adj_title, v.power_done ? "Power off..." : "Power off");
-        lv_label_set_text(adj_hint, v.power_done ? "bye" : "keep holding");
+    } else if (v.item == PTAG_ADJ_POWER || v.item == PTAG_ADJ_BOOT) {
+        bool boot = v.item == PTAG_ADJ_BOOT;
+        if (v.power_done) {
+            snprintf(buf, sizeof(buf), "%s...", adj_titles[v.item]);
+            lv_label_set_text(adj_title, buf);
+            buf[0] = 0;
+        } else {
+            lv_label_set_text(adj_title, adj_titles[v.item]);
+        }
+        lv_label_set_text(adj_hint, !v.power_done ? "keep holding" : boot ? "write uf2" : "bye");
     } else {
         lv_label_set_text(adj_title, adj_titles[v.item]);
         lv_label_set_text(adj_hint, "rotate encoder");

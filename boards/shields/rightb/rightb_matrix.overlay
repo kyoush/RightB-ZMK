@@ -148,7 +148,7 @@
         fn1_power {
             compatible = "keypaw,rgb-overlay";
             condition = <&cond_fn1>;
-            keys = <12>; /* Del = 電源オフ */
+            keys = <10 12>; /* F12 = ブートローダー, Del = 電源オフ */
             fx {
                 compatible = "keypaw,rgb-matrix-solid";
                 color = <0xFF0000>;

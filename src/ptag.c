@@ -164,7 +164,9 @@ static int adj_value(int item) {
     return oled_contrast;
 }
 
-/* ---- Power off: hold the key for 3 s (progress on the adjust screen), then OLED and RGB off ---- */
+/* ---- Power off / bootloader: hold the key for 3 s (progress on the adjust screen) ----
+ * Power off turns OLED and RGB off. The bootloader turns RGB off but leaves the message on the
+ * OLED, which stays powered while the bootloader waits for the UF2 file. */
 
 #define POWER_HOLD_MS 3000
 #define POWER_TICK_MS 33
@@ -172,6 +174,7 @@ static int adj_value(int item) {
 
 enum { PO_IDLE, PO_HOLDING, PO_DONE };
 static int po_state = PO_IDLE;
+static int po_item = PTAG_ADJ_POWER; /* or PTAG_ADJ_BOOT */
 static int64_t po_start;
 
 static void po_notify(void) {
@@ -195,6 +198,15 @@ static void po_off_cb(struct k_work *work) {
 #if IS_ENABLED(CONFIG_KEYPAW_RGB_MATRIX)
     zmk_rgb_matrix_set_inhibited(true); /* blank the strip, keep the saved on/off state */
 #endif
+    if (po_item == PTAG_ADJ_BOOT) {
+        k_msleep(100); /* let the LED strip be cleared: it keeps its colours over the reset */
+        struct zmk_behavior_binding binding = {
+            .behavior_dev = DEVICE_DT_NAME(DT_NODELABEL(bootloader))};
+        struct zmk_behavior_binding_event event = {.position = INT32_MAX,
+                                                   .timestamp = k_uptime_get()};
+        zmk_behavior_invoke_binding(&binding, event, true); /* does not return */
+        return;
+    }
 #if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
     ptag_display_blank();
 #endif
@@ -224,9 +236,10 @@ static void po_tick_cb(struct k_work *work) {
     }
 }
 
-static void po_press(void) {
+static void po_press(int item) {
     k_mutex_lock(&ptag_lock, K_FOREVER);
     if (po_state == PO_IDLE) {
+        po_item = item;
         po_state = PO_HOLDING;
         po_start = k_uptime_get();
         k_work_reschedule(&po_tick_work, K_NO_WAIT);
@@ -234,9 +247,9 @@ static void po_press(void) {
     k_mutex_unlock(&ptag_lock);
 }
 
-static void po_release(void) {
+static void po_release(int item) {
     k_mutex_lock(&ptag_lock, K_FOREVER);
-    bool cancel = po_state == PO_HOLDING;
+    bool cancel = po_state == PO_HOLDING && po_item == item;
     if (cancel) {
         po_state = PO_IDLE;
     }
@@ -253,8 +266,8 @@ void ptag_adjust_snapshot(struct ptag_adjust_view *view) {
     view->name[0] = 0;
     if (po_state != PO_IDLE) {
         view->active = true;
-        view->item = PTAG_ADJ_POWER;
-        view->max = ptag_adj_max(PTAG_ADJ_POWER);
+        view->item = po_item;
+        view->max = ptag_adj_max(po_item);
         view->value = po_state == PO_DONE
                           ? view->max
                           : MIN(view->max, (int)((k_uptime_get() - po_start) * view->max /
@@ -518,7 +531,10 @@ static int ptk_pressed(struct zmk_behavior_binding *binding,
         adj_leave();
         return ZMK_BEHAVIOR_OPAQUE;
     case PTAG_CMD_POWER_OFF:
-        po_press();
+        po_press(PTAG_ADJ_POWER);
+        return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_BOOTLOADER:
+        po_press(PTAG_ADJ_BOOT);
         return ZMK_BEHAVIOR_OPAQUE;
     case PTAG_CMD_OUT_BLE:
         zmk_endpoint_set_preferred_transport(ZMK_TRANSPORT_BLE);
@@ -573,8 +589,8 @@ static int ptk_pressed(struct zmk_behavior_binding *binding,
 
 static int ptk_released(struct zmk_behavior_binding *binding,
                         struct zmk_behavior_binding_event event) {
-    if (binding->param1 == PTAG_CMD_POWER_OFF) {
-        po_release();
+    if (binding->param1 == PTAG_CMD_POWER_OFF || binding->param1 == PTAG_CMD_BOOTLOADER) {
+        po_release(binding->param1 == PTAG_CMD_BOOTLOADER ? PTAG_ADJ_BOOT : PTAG_ADJ_POWER);
         return ZMK_BEHAVIOR_OPAQUE;
     }
     if (binding->param1 == PTAG_CMD_ADJ_COARSE_HOLD) {
