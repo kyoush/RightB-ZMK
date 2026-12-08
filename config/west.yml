@@ -14,5 +14,10 @@ manifest:
       url: https://github.com/caksoylar/zmk-rgbled-widget
       revision: main
       path: modules/zmk-rgbled-widget
+    # Per-key RGB (rightb_matrix shield only). Pinned: the module follows ZMK main and changes often.
+    - name: zmk-rgb-matrix
+      url: https://github.com/gudzpoz/zmk-rgb-matrix
+      revision: 3f1ce9b9869297cbbbac226d46bd16af9f20100c
+      path: modules/zmk-rgb-matrix
   self:
     path: config

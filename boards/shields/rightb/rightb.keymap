@@ -24,8 +24,32 @@
 #define PTAG_BRT_ROT_DEC 0x000F001B
 #define PTAG_BRT_ROT_INC 0x000F001C
 #define PTAG_ADJ_EXIT 0x000F001D
+#define PTAG_ADJ_EFFECT 0x000F001E
+#define PTAG_ADJ_SPEED 0x000F001F
 #define PTAG_POWER_OFF 0x000F0030
 #define PTAG_OUT_BLE 0x000F0021
+
+/* RGB keys of the System layer. 8 / U / I open the adjust mode (brightness / saturation / hue),
+   the same with both RGB implementations. rightb_matrix.overlay defines RIGHTB_MATRIX: with
+   zmk-rgb-matrix, 9 opens the speed of the effect, and Up / Down = brightness while the adjust
+   mode is not open. */
+#define FN_RGB_8 &ptk PTAG_ADJ_BRT
+#define FN_RGB_U &ptk PTAG_ADJ_SAT
+#define FN_RGB_I &ptk PTAG_ADJ_HUE
+#ifdef RIGHTB_MATRIX
+#define FN_RGB_TOG &rgb_matrix RGB_TOG
+/* Next effect, and its name on the OLED: while shown, Left / Right or the encoder step through. */
+#define FN_RGB_EFF &ptk PTAG_ADJ_EFFECT
+#define FN_UP &rgb_matrix RGB_BRI
+#define FN_DOWN &rgb_matrix RGB_BRD
+#define FN_RGB_9 &ptk PTAG_ADJ_SPEED
+#else
+#define FN_RGB_TOG &rgb_ug RGB_TOG
+#define FN_RGB_EFF &rgb_ug RGB_EFF
+#define FN_UP &trans
+#define FN_DOWN &trans
+#define FN_RGB_9 &trans
+#endif
 
 / {
     // Define a default keymap here.
@@ -136,29 +160,29 @@
                 &ptk PTAG_POWER_OFF &trans
 
                 /* ` 1 2 3 4 F6 F7 8 9 0 - = Backspace Home
-                   ` 1 2 = USB / BLE / toggle, 8 = RGB brightness adjust */
+                   ` 1 2 = USB / BLE / toggle, 8 = RGB brightness adjust, 9 = RGB effect speed */
                 &out OUT_USB      &ptk PTAG_OUT_BLE      &out OUT_TOG      &trans
-                &trans            &trans            &trans            &ptk PTAG_ADJ_BRT
-                &trans            &trans            &trans            &trans
+                &trans            &trans            &trans            FN_RGB_8
+                FN_RGB_9          &trans            &trans            &trans
                 &trans            &trans
 
                 /* Tab Q W E(profile name editor) R 5 7(RGB on/off) U(saturation) I(hue) O(OLED brightness) P [ ] \ End */
                 &trans &trans &trans &ptk PTAG_EDIT
-                &trans &trans &rgb_ug RGB_TOG &ptk PTAG_ADJ_SAT
-                &ptk PTAG_ADJ_HUE &ptk PTAG_ADJ_OLED &trans &trans
+                &trans &trans FN_RGB_TOG FN_RGB_U
+                FN_RGB_I &ptk PTAG_ADJ_OLED &trans &trans
                 &trans &trans &trans
 
                 /* LCtrl A S D(tap: clear this profile, hold: clear all) F 6 Y(RGB effect) K L ; ' Enter Up */
                 &trans &trans &trans &bt_clear_hold 0 0
-                &trans &trans &rgb_ug RGB_EFF &trans
+                &trans &trans FN_RGB_EFF &trans
                 &trans &trans &trans &trans
-                &trans
+                FN_UP
 
                 /* LShift Z X C V T H J M , . / RShift Down */
                 &trans &trans &trans &trans
                 &trans &trans &trans &trans
                 &trans &trans &trans &trans
-                &trans &trans
+                &trans FN_DOWN
 
                 /* Enter LGui LAlt LSpace G Y B N RSpace Fn1 Fn2 Left Right */
                 &trans &trans &trans &trans
