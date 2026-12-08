@@ -1,0 +1,158 @@
+/* Per-key RGB の試作(zmk-rgb-matrix)。"rightb" と一緒に指定する。 */
+
+#include <dt-bindings/keypaw/rgb_matrix.h>
+#include <dt-bindings/zmk/rgb.h>
+
+/* rightb.keymap の RGB キーを、このモジュールの操作に切り替える。 */
+#define RIGHTB_MATRIX
+
+#include "rightb_matrix_map.dtsi"
+
+/ {
+    chosen {
+        /delete-property/ zmk,underglow;
+    };
+
+    rgb_conditions {
+        compatible = "keypaw,rgb-conditions";
+
+        cond_fn1: cond_fn1 {
+            compatible = "keypaw,rgb-condition-layer";
+            layer = <1>;
+        };
+
+        cond_caps: cond_caps {
+            compatible = "keypaw,rgb-condition-caps-lock";
+        };
+    };
+
+    rgb_matrix: rgb {
+        compatible = "keypaw,rgb-matrix";
+        #binding-cells = <2>;
+        strip = <&led_strip>;
+        physical-layout = <&physical_layout0>;
+        mapping = <RIGHTB_RGB_MAPPING>;
+
+        /* 今の underglow と同じく、起動時は消灯。上限は 100%。 */
+        max-brightness = <100>;
+        initial-brightness = <20>;
+
+        /* Fn1 + Y で次の効果。書いた順に切り替わる。 */
+        zone: zone {
+            compatible = "keypaw,rgb-overlay";
+            controllable;
+            #binding-cells = <2>;
+            all-leds;
+
+            fx_ripple {
+                compatible = "keypaw,rgb-matrix-ripple";
+                color = <0x00A0FF>;
+                duration = <1500>;
+            };
+            fx_reactive {
+                compatible = "keypaw,rgb-matrix-reactive";
+                color = <0x00FFC0>;
+                duration = <1500>;
+                multi;
+                palette = "gradient";
+            };
+            fx_nexus {
+                compatible = "keypaw,rgb-matrix-reactive";
+                color = <0xFF00FF>;
+                duration = <1200>;
+                spread = "nexus";
+                spread-radius = <150>;
+                multi;
+            };
+            fx_heatmap {
+                compatible = "keypaw,rgb-matrix-heatmap";
+            };
+            fx_rainbow {
+                compatible = "keypaw,rgb-matrix-rainbow";
+                color = <0xFF0000>;
+                duration = <4000>;
+                basis = "x";
+            };
+            fx_starlight {
+                compatible = "keypaw,rgb-matrix-starlight";
+                color = <0x8080FF>;
+                smooth;
+            };
+            fx_digital_rain {
+                compatible = "keypaw,rgb-matrix-digital-rain";
+                color = <0x00FF00>;
+            };
+            fx_solid {
+                compatible = "keypaw,rgb-matrix-solid";
+                color = <0xFF8000>;
+            };
+        };
+
+        /* ここから下は状態の表示。後に書いたものが上に重なる。 */
+        caps {
+            compatible = "keypaw,rgb-overlay";
+            condition = <&cond_caps>;
+            keys = <43>; /* 左手の Ctrl(一般的な Caps Lock の位置) */
+            fx {
+                compatible = "keypaw,rgb-matrix-solid";
+                color = <0xFFFFFF>;
+            };
+        };
+
+        /* Fn1 を押している間: いったん全部を消して、割り当てのあるキーだけ光らせる。 */
+        fn1_off {
+            compatible = "keypaw,rgb-overlay";
+            condition = <&cond_fn1>;
+            all-leds;
+            fx {
+                compatible = "keypaw,rgb-matrix-solid";
+                color = <0x000000>;
+            };
+        };
+        fn1_bt {
+            compatible = "keypaw,rgb-overlay";
+            condition = <&cond_fn1>;
+            keys = <1 2 3 4 5 46>; /* F1..F5 = BT1..5, D = ペアリング消去 */
+            fx {
+                compatible = "keypaw,rgb-matrix-solid";
+                color = <0x0040FF>;
+            };
+        };
+        fn1_out {
+            compatible = "keypaw,rgb-overlay";
+            condition = <&cond_fn1>;
+            keys = <14 15 16>; /* ` 1 2 = USB / BLE / 切替 */
+            fx {
+                compatible = "keypaw,rgb-matrix-solid";
+                color = <0x00FF40>;
+            };
+        };
+        fn1_rgb {
+            compatible = "keypaw,rgb-overlay";
+            condition = <&cond_fn1>;
+            keys = <21 22 34 35 36 37 49 55 69>; /* 8 9 7 U I O Y 上下 */
+            fx {
+                compatible = "keypaw,rgb-matrix-solid";
+                color = <0xFF8000>;
+            };
+        };
+        fn1_misc {
+            compatible = "keypaw,rgb-overlay";
+            condition = <&cond_fn1>;
+            keys = <11 31>; /* PrtSc = 残量, E = 名前の編集 */
+            fx {
+                compatible = "keypaw,rgb-matrix-solid";
+                color = <0xFFFFFF>;
+            };
+        };
+        fn1_power {
+            compatible = "keypaw,rgb-overlay";
+            condition = <&cond_fn1>;
+            keys = <10 12>; /* F12 = ブートローダー, Del = 電源オフ */
+            fx {
+                compatible = "keypaw,rgb-matrix-solid";
+                color = <0xFF0000>;
+            };
+        };
+    };
+};

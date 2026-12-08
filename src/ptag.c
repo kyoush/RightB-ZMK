@@ -26,6 +26,11 @@
 #if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW)
 #include <zmk/rgb_underglow.h>
 #endif
+#if IS_ENABLED(CONFIG_KEYPAW_RGB_MATRIX)
+#include <zmk/rgb_matrix.h>
+/* ptag_matrix.c (not in ptag.h: the host tests include that without Zephyr) */
+int ptag_matrix_load_effects(size_t len, settings_read_cb read_cb, void *cb_arg);
+#endif
 
 #include <ptag.h>
 #include <ptag_core.h>
@@ -109,7 +114,8 @@ static void cfg_request_save(bool now) {
     }
 }
 
-/* ---- Adjust mode: hue / saturation / brightness of the RGB LEDs and the OLED brightness ---- */
+/* ---- Adjust mode: hue / saturation / brightness of the RGB LEDs, the OLED brightness, and (with
+ * zmk-rgb-matrix) the effect and its speed ---- */
 
 #define ADJ_TIMEOUT_MS 3000
 #define ADJ_STEP_COARSE_RGB 10
@@ -149,11 +155,18 @@ static int adj_value(int item) {
     default:
         break;
     }
+#elif IS_ENABLED(CONFIG_KEYPAW_RGB_MATRIX)
+    if (item == PTAG_ADJ_HUE || item == PTAG_ADJ_SAT || item == PTAG_ADJ_BRT ||
+        item == PTAG_ADJ_SPEED) {
+        return ptag_matrix_value(item);
+    }
 #endif
     return oled_contrast;
 }
 
-/* ---- Power off: hold the key for 3 s (progress on the adjust screen), then OLED and RGB off ---- */
+/* ---- Power off / bootloader: hold the key for 3 s (progress on the adjust screen) ----
+ * Power off turns OLED and RGB off. The bootloader turns RGB off but leaves the message on the
+ * OLED, which stays powered while the bootloader waits for the UF2 file. */
 
 #define POWER_HOLD_MS 3000
 #define POWER_TICK_MS 33
@@ -161,6 +174,7 @@ static int adj_value(int item) {
 
 enum { PO_IDLE, PO_HOLDING, PO_DONE };
 static int po_state = PO_IDLE;
+static int po_item = PTAG_ADJ_POWER; /* or PTAG_ADJ_BOOT */
 static int64_t po_start;
 
 static void po_notify(void) {
@@ -170,9 +184,29 @@ static void po_notify(void) {
 }
 
 static void po_off_cb(struct k_work *work) {
+    /* Do not lose what is still waiting for the 60 s debounce. */
+    if (k_work_delayable_is_pending(&cfg_save_work)) {
+        k_work_cancel_delayable(&cfg_save_work);
+        cfg_save_work_cb(NULL);
+    }
+#if IS_ENABLED(CONFIG_KEYPAW_RGB_MATRIX)
+    ptag_matrix_save_now();
+#endif
 #if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW)
     zmk_rgb_underglow_off();
 #endif
+#if IS_ENABLED(CONFIG_KEYPAW_RGB_MATRIX)
+    zmk_rgb_matrix_set_inhibited(true); /* blank the strip, keep the saved on/off state */
+#endif
+    if (po_item == PTAG_ADJ_BOOT) {
+        k_msleep(100); /* let the LED strip be cleared: it keeps its colours over the reset */
+        struct zmk_behavior_binding binding = {
+            .behavior_dev = DEVICE_DT_NAME(DT_NODELABEL(bootloader))};
+        struct zmk_behavior_binding_event event = {.position = INT32_MAX,
+                                                   .timestamp = k_uptime_get()};
+        zmk_behavior_invoke_binding(&binding, event, true); /* does not return */
+        return;
+    }
 #if IS_ENABLED(CONFIG_RIGHTB_PTAG_DISPLAY)
     ptag_display_blank();
 #endif
@@ -202,9 +236,10 @@ static void po_tick_cb(struct k_work *work) {
     }
 }
 
-static void po_press(void) {
+static void po_press(int item) {
     k_mutex_lock(&ptag_lock, K_FOREVER);
     if (po_state == PO_IDLE) {
+        po_item = item;
         po_state = PO_HOLDING;
         po_start = k_uptime_get();
         k_work_reschedule(&po_tick_work, K_NO_WAIT);
@@ -212,9 +247,9 @@ static void po_press(void) {
     k_mutex_unlock(&ptag_lock);
 }
 
-static void po_release(void) {
+static void po_release(int item) {
     k_mutex_lock(&ptag_lock, K_FOREVER);
-    bool cancel = po_state == PO_HOLDING;
+    bool cancel = po_state == PO_HOLDING && po_item == item;
     if (cancel) {
         po_state = PO_IDLE;
     }
@@ -228,10 +263,11 @@ static void po_release(void) {
 void ptag_adjust_snapshot(struct ptag_adjust_view *view) {
     k_mutex_lock(&ptag_lock, K_FOREVER);
     view->power_done = po_state == PO_DONE;
+    view->name[0] = 0;
     if (po_state != PO_IDLE) {
         view->active = true;
-        view->item = PTAG_ADJ_POWER;
-        view->max = ptag_adj_max(PTAG_ADJ_POWER);
+        view->item = po_item;
+        view->max = ptag_adj_max(po_item);
         view->value = po_state == PO_DONE
                           ? view->max
                           : MIN(view->max, (int)((k_uptime_get() - po_start) * view->max /
@@ -242,8 +278,20 @@ void ptag_adjust_snapshot(struct ptag_adjust_view *view) {
     view->active = adj_item >= 0;
     view->item = adj_item >= 0 ? adj_item : 0;
     k_mutex_unlock(&ptag_lock);
+#if IS_ENABLED(CONFIG_KEYPAW_RGB_MATRIX)
+    if (view->active && view->item == PTAG_ADJ_EFFECT) {
+        ptag_matrix_effect_info(&view->value, &view->max, view->name, sizeof(view->name));
+        return;
+    }
+#endif
     view->max = ptag_adj_max(view->item);
     view->value = adj_value(view->item);
+#if IS_ENABLED(CONFIG_KEYPAW_RGB_MATRIX)
+    if (view->active && view->item == PTAG_ADJ_SPEED) {
+        int index, count;
+        ptag_matrix_effect_info(&index, &count, view->name, sizeof(view->name));
+    }
+#endif
 }
 
 static void adj_enter(int item, int layer) {
@@ -279,6 +327,18 @@ static void adj_step(int dir, bool coarse) {
         break;
     case PTAG_ADJ_BRT:
         zmk_rgb_underglow_change_brt(dir * (coarse ? ADJ_STEP_COARSE_RGB : 1));
+        break;
+#elif IS_ENABLED(CONFIG_KEYPAW_RGB_MATRIX)
+    case PTAG_ADJ_HUE:
+        ptag_matrix_change(item, dir * (coarse ? ADJ_STEP_COARSE_HUE : 1));
+        break;
+    case PTAG_ADJ_SAT:
+    case PTAG_ADJ_BRT:
+    case PTAG_ADJ_SPEED:
+        ptag_matrix_change(item, dir * (coarse ? ADJ_STEP_COARSE_RGB : 1));
+        break;
+    case PTAG_ADJ_EFFECT:
+        ptag_matrix_effect_step(dir); /* one at a time, also with the coarse keys */
         break;
 #endif
     case PTAG_ADJ_OLED: {
@@ -326,6 +386,11 @@ static int ptag_settings_set(const char *name, size_t len, settings_read_cb read
         }
         return 0;
     }
+#if IS_ENABLED(CONFIG_KEYPAW_RGB_MATRIX)
+    if (strcmp(name, "fx") == 0) {
+        return ptag_matrix_load_effects(len, read_cb, cb_arg);
+    }
+#endif
     if (strcmp(name, "oled") == 0) {
         legacy.seen = true;
         if (read_cb(cb_arg, &legacy.oled, MIN(len, sizeof(legacy.oled))) >= 0) {
@@ -429,6 +494,13 @@ static int ptk_pressed(struct zmk_behavior_binding *binding,
     case PTAG_CMD_ADJ_OLED:
         adj_enter(PTAG_ADJ_OLED, cfg->adjust_layer);
         return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_ADJ_EFFECT:
+        adj_enter(PTAG_ADJ_EFFECT, cfg->adjust_layer);
+        adj_step(1, false);
+        return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_ADJ_SPEED:
+        adj_enter(PTAG_ADJ_SPEED, cfg->adjust_layer);
+        return ZMK_BEHAVIOR_OPAQUE;
     case PTAG_CMD_ADJ_DEC:
         adj_step(-1, false);
         return ZMK_BEHAVIOR_OPAQUE;
@@ -459,7 +531,10 @@ static int ptk_pressed(struct zmk_behavior_binding *binding,
         adj_leave();
         return ZMK_BEHAVIOR_OPAQUE;
     case PTAG_CMD_POWER_OFF:
-        po_press();
+        po_press(PTAG_ADJ_POWER);
+        return ZMK_BEHAVIOR_OPAQUE;
+    case PTAG_CMD_BOOTLOADER:
+        po_press(PTAG_ADJ_BOOT);
         return ZMK_BEHAVIOR_OPAQUE;
     case PTAG_CMD_OUT_BLE:
         zmk_endpoint_set_preferred_transport(ZMK_TRANSPORT_BLE);
@@ -514,8 +589,8 @@ static int ptk_pressed(struct zmk_behavior_binding *binding,
 
 static int ptk_released(struct zmk_behavior_binding *binding,
                         struct zmk_behavior_binding_event event) {
-    if (binding->param1 == PTAG_CMD_POWER_OFF) {
-        po_release();
+    if (binding->param1 == PTAG_CMD_POWER_OFF || binding->param1 == PTAG_CMD_BOOTLOADER) {
+        po_release(binding->param1 == PTAG_CMD_BOOTLOADER ? PTAG_ADJ_BOOT : PTAG_ADJ_POWER);
         return ZMK_BEHAVIOR_OPAQUE;
     }
     if (binding->param1 == PTAG_CMD_ADJ_COARSE_HOLD) {

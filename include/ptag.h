@@ -26,7 +26,10 @@
 #define PTAG_CMD_BRT_ROT_DEC 0x000F001B     /* Fn1 + encoder: enter RGB brightness, then step */
 #define PTAG_CMD_BRT_ROT_INC 0x000F001C
 #define PTAG_CMD_ADJ_EXIT 0x000F001D        /* leave the adjust mode now */
+#define PTAG_CMD_ADJ_EFFECT 0x000F001E /* next RGB effect, then arrows / encoder step through them */
+#define PTAG_CMD_ADJ_SPEED 0x000F001F  /* speed of the RGB effect (zmk-rgb-matrix only) */
 #define PTAG_CMD_POWER_OFF 0x000F0030 /* hold to power off (progress screen, then OLED and RGB off) */
+#define PTAG_CMD_BOOTLOADER 0x000F0031 /* hold to restart into the UF2 bootloader */
 #define PTAG_CMD_OUT_BLE 0x000F0021  /* output: BLE (and tell the user if it is not connected) */
 
 enum ptag_adjust_item {
@@ -34,7 +37,10 @@ enum ptag_adjust_item {
     PTAG_ADJ_SAT,
     PTAG_ADJ_BRT,
     PTAG_ADJ_OLED,
+    PTAG_ADJ_EFFECT, /* zmk-rgb-matrix only: value = index of the effect, max = their number */
+    PTAG_ADJ_SPEED,  /* zmk-rgb-matrix only: 1-100, -1 = the effect has no speed */
     PTAG_ADJ_POWER, /* not adjustable: the progress of the power-off hold, same screen */
+    PTAG_ADJ_BOOT,  /* the same for the bootloader hold */
     PTAG_ADJ_COUNT,
 };
 
@@ -43,8 +49,18 @@ struct ptag_adjust_view {
     int item; /* enum ptag_adjust_item */
     int value;
     int max;
-    bool power_done; /* PTAG_ADJ_POWER: the hold is complete */
+    bool power_done; /* PTAG_ADJ_POWER / BOOT: the hold is complete */
+    char name[20];   /* PTAG_ADJ_EFFECT / SPEED: name of the selected effect */
 };
+
+/* zmk-rgb-matrix side of the adjust mode (ptag_matrix.c). item: PTAG_ADJ_HUE / SAT / BRT / SPEED. */
+int ptag_matrix_value(int item);
+void ptag_matrix_change(int item, int delta);
+void ptag_matrix_save_now(void); /* write pending RGB settings without waiting */
+/* Select the next (dir > 0) or previous effect. */
+void ptag_matrix_effect_step(int dir);
+/* Index and number of the effects, and the name of the selected one. */
+void ptag_matrix_effect_info(int *index, int *count, char *name, size_t len);
 
 /* Current OLED contrast (SSD1306 register value 0-255), restored from settings. */
 uint8_t ptag_contrast(void);

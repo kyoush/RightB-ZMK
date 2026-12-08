@@ -101,12 +101,22 @@ static lv_obj_t *ring_canvas;
 static lv_obj_t *ring_num;
 LV_DRAW_BUF_DEFINE_STATIC(ring_buf, ADJ_W, RING_H, LV_COLOR_FORMAT_I1);
 
+/* RGB effect screen: the name, and one dot per effect (the selected one is bigger). */
+#define DOTS_H 4
+#define DOT_PITCH 10
+static lv_obj_t *fx_cont;
+static lv_obj_t *fx_name;
+static lv_obj_t *fx_dots;
+LV_DRAW_BUF_DEFINE_STATIC(dots_buf, ADJ_W, DOTS_H, LV_COLOR_FORMAT_I1);
+
 static const char *const adj_titles[PTAG_ADJ_COUNT] = {
     [PTAG_ADJ_HUE] = "RGB hue",
     [PTAG_ADJ_SAT] = "RGB saturation",
     [PTAG_ADJ_BRT] = "RGB brightness",
     [PTAG_ADJ_OLED] = "OLED brightness",
+    [PTAG_ADJ_SPEED] = "RGB speed",
     [PTAG_ADJ_POWER] = "Power off",
+    [PTAG_ADJ_BOOT] = "Bootloader",
 };
 
 /* Write a pixel of a 1-bit canvas straight into its buffer. lv_canvas_set_px() would mark the
@@ -186,6 +196,19 @@ static void ring_draw(int hue) {
     lv_obj_invalidate(ring_canvas);
 }
 
+static void dots_draw(int index, int count) {
+    canvas_clear(fx_dots);
+    int x0 = (ADJ_W - count * DOT_PITCH) / 2 + 3;
+    for (int i = 0; i < count; i++) {
+        if (i == index) {
+            rect(fx_dots, x0 + i * DOT_PITCH, 0, 4, 4, true);
+        } else {
+            rect(fx_dots, x0 + i * DOT_PITCH + 1, 1, 2, 2, true);
+        }
+    }
+    lv_obj_invalidate(fx_dots);
+}
+
 static void adjust_work_cb(struct k_work *work) {
     if (adj_cont == NULL) {
         return;
@@ -196,6 +219,19 @@ static void adjust_work_cb(struct k_work *work) {
         lv_obj_add_flag(adj_cont, LV_OBJ_FLAG_HIDDEN);
         return;
     }
+    if (v.item == PTAG_ADJ_EFFECT) {
+        lv_label_set_text(fx_name, v.name);
+        dots_draw(v.value, v.max);
+        lv_obj_add_flag(hue_cont, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(adj_title, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(adj_value, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(adj_meter, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(adj_hint, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(fx_cont, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(adj_cont, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_add_flag(fx_cont, LV_OBJ_FLAG_HIDDEN);
     if (v.item == PTAG_ADJ_HUE) {
         char num[8];
         snprintf(num, sizeof(num), "%d", v.value);
@@ -214,17 +250,38 @@ static void adjust_work_cb(struct k_work *work) {
     lv_obj_clear_flag(adj_value, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(adj_meter, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(adj_hint, LV_OBJ_FLAG_HIDDEN);
-    char buf[24] = "";
-    if (v.item == PTAG_ADJ_POWER) {
-        lv_label_set_text(adj_title, v.power_done ? "Power off..." : "Power off");
-        lv_label_set_text(adj_hint, v.power_done ? "bye" : "keep holding");
+    char buf[32] = "";
+    bool no_value = v.item == PTAG_ADJ_SPEED && v.value < 0;
+    if (no_value) {
+        lv_obj_add_flag(adj_meter, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (v.item == PTAG_ADJ_SPEED) {
+        /* The bottom line names the effect the speed belongs to. */
+        snprintf(buf, sizeof(buf), no_value ? "%s: no speed" : "%s", v.name);
+        lv_label_set_text(adj_title, adj_titles[v.item]);
+        lv_label_set_text(adj_hint, buf);
+        if (no_value) {
+            snprintf(buf, sizeof(buf), "---");
+        } else {
+            snprintf(buf, sizeof(buf), "%d/%d", v.value, v.max);
+        }
+    } else if (v.item == PTAG_ADJ_POWER || v.item == PTAG_ADJ_BOOT) {
+        bool boot = v.item == PTAG_ADJ_BOOT;
+        if (v.power_done) {
+            snprintf(buf, sizeof(buf), "%s...", adj_titles[v.item]);
+            lv_label_set_text(adj_title, buf);
+            buf[0] = 0;
+        } else {
+            lv_label_set_text(adj_title, adj_titles[v.item]);
+        }
+        lv_label_set_text(adj_hint, !v.power_done ? "keep holding" : boot ? "write uf2" : "bye");
     } else {
         lv_label_set_text(adj_title, adj_titles[v.item]);
         lv_label_set_text(adj_hint, "rotate encoder");
         snprintf(buf, sizeof(buf), "%d/%d", v.value, v.max);
     }
     lv_label_set_text(adj_value, buf);
-    meter_draw(v.value, v.max);
+    meter_draw(MAX(v.value, 0), v.max);
     lv_obj_clear_flag(adj_cont, LV_OBJ_FLAG_HIDDEN);
 }
 K_WORK_DEFINE(adjust_work, adjust_work_cb);
@@ -305,6 +362,17 @@ static void adjust_screens_init(lv_obj_t *parent, lv_obj_t *text_ref) {
     small_label(hue_cont, &xmisc_5x7, "Blue", 44, 52, 40, LV_TEXT_ALIGN_CENTER);
     small_label(hue_cont, &terminus_12, "RGB", 2, 50, 44, LV_TEXT_ALIGN_RIGHT);
     small_label(hue_cont, &terminus_12, "Hue", 82, 50, 44, LV_TEXT_ALIGN_LEFT);
+
+    LV_DRAW_BUF_INIT_STATIC(dots_buf);
+    fx_cont = lv_obj_create(adj_cont);
+    lv_obj_remove_style_all(fx_cont);
+    lv_obj_set_size(fx_cont, ADJ_W, ADJ_H);
+    lv_obj_set_pos(fx_cont, 0, 0);
+    lv_obj_clear_flag(fx_cont, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(fx_cont, LV_OBJ_FLAG_HIDDEN);
+    fx_name = make_label(fx_cont, &terminus_16b, 10);
+    fx_dots = make_canvas(fx_cont, &dots_buf, 34, fg32);
+    small_label(fx_cont, &terminus_12, "RGB effect", 0, 50, ADJ_W, LV_TEXT_ALIGN_CENTER);
 }
 
 static lv_obj_t *top_tok[6]; /* USB, 1..5 */
