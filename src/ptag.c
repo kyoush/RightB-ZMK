@@ -23,17 +23,13 @@
 #include <zmk/ble.h>
 #include <zmk/endpoints.h>
 #include <zmk/pm.h>
-#if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW)
-#include <zmk/rgb_underglow.h>
-#endif
-#if IS_ENABLED(CONFIG_KEYPAW_RGB_MATRIX)
 #include <zmk/rgb_matrix.h>
-/* ptag_matrix.c (not in ptag.h: the host tests include that without Zephyr) */
-int ptag_matrix_load_effects(size_t len, settings_read_cb read_cb, void *cb_arg);
-#endif
 
 #include <ptag.h>
 #include <ptag_core.h>
+
+/* ptag_matrix.c (not in ptag.h: the host tests include that without Zephyr) */
+int ptag_matrix_load_effects(size_t len, settings_read_cb read_cb, void *cb_arg);
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -144,23 +140,10 @@ static void adj_timeout_cb(struct k_work *work) {
 static K_WORK_DELAYABLE_DEFINE(adj_timeout_work, adj_timeout_cb);
 
 static int adj_value(int item) {
-#if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW)
-    switch (item) {
-    case PTAG_ADJ_HUE:
-        return zmk_rgb_underglow_calc_hue(0).h;
-    case PTAG_ADJ_SAT:
-        return zmk_rgb_underglow_calc_sat(0).s;
-    case PTAG_ADJ_BRT:
-        return zmk_rgb_underglow_calc_brt(0).b;
-    default:
-        break;
-    }
-#elif IS_ENABLED(CONFIG_KEYPAW_RGB_MATRIX)
     if (item == PTAG_ADJ_HUE || item == PTAG_ADJ_SAT || item == PTAG_ADJ_BRT ||
         item == PTAG_ADJ_SPEED) {
         return ptag_matrix_value(item);
     }
-#endif
     return oled_contrast;
 }
 
@@ -189,15 +172,8 @@ static void po_off_cb(struct k_work *work) {
         k_work_cancel_delayable(&cfg_save_work);
         cfg_save_work_cb(NULL);
     }
-#if IS_ENABLED(CONFIG_KEYPAW_RGB_MATRIX)
     ptag_matrix_save_now();
-#endif
-#if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW)
-    zmk_rgb_underglow_off();
-#endif
-#if IS_ENABLED(CONFIG_KEYPAW_RGB_MATRIX)
     zmk_rgb_matrix_set_inhibited(true); /* blank the strip, keep the saved on/off state */
-#endif
     if (po_item == PTAG_ADJ_BOOT) {
         k_msleep(100); /* let the LED strip be cleared: it keeps its colours over the reset */
         struct zmk_behavior_binding binding = {
@@ -278,20 +254,16 @@ void ptag_adjust_snapshot(struct ptag_adjust_view *view) {
     view->active = adj_item >= 0;
     view->item = adj_item >= 0 ? adj_item : 0;
     k_mutex_unlock(&ptag_lock);
-#if IS_ENABLED(CONFIG_KEYPAW_RGB_MATRIX)
     if (view->active && view->item == PTAG_ADJ_EFFECT) {
         ptag_matrix_effect_info(&view->value, &view->max, view->name, sizeof(view->name));
         return;
     }
-#endif
     view->max = ptag_adj_max(view->item);
     view->value = adj_value(view->item);
-#if IS_ENABLED(CONFIG_KEYPAW_RGB_MATRIX)
     if (view->active && view->item == PTAG_ADJ_SPEED) {
         int index, count;
         ptag_matrix_effect_info(&index, &count, view->name, sizeof(view->name));
     }
-#endif
 }
 
 static void adj_enter(int item, int layer) {
@@ -318,17 +290,6 @@ static void adj_step(int dir, bool coarse) {
         return;
     }
     switch (item) {
-#if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW)
-    case PTAG_ADJ_HUE:
-        zmk_rgb_underglow_change_hue(dir * (coarse ? ADJ_STEP_COARSE_HUE : 1));
-        break;
-    case PTAG_ADJ_SAT:
-        zmk_rgb_underglow_change_sat(dir * (coarse ? ADJ_STEP_COARSE_RGB : 1));
-        break;
-    case PTAG_ADJ_BRT:
-        zmk_rgb_underglow_change_brt(dir * (coarse ? ADJ_STEP_COARSE_RGB : 1));
-        break;
-#elif IS_ENABLED(CONFIG_KEYPAW_RGB_MATRIX)
     case PTAG_ADJ_HUE:
         ptag_matrix_change(item, dir * (coarse ? ADJ_STEP_COARSE_HUE : 1));
         break;
@@ -340,7 +301,6 @@ static void adj_step(int dir, bool coarse) {
     case PTAG_ADJ_EFFECT:
         ptag_matrix_effect_step(dir); /* one at a time, also with the coarse keys */
         break;
-#endif
     case PTAG_ADJ_OLED: {
         oled_contrast = ptag_oled_step(oled_contrast, dir, coarse);
         cfg_request_save(false);
@@ -386,11 +346,9 @@ static int ptag_settings_set(const char *name, size_t len, settings_read_cb read
         }
         return 0;
     }
-#if IS_ENABLED(CONFIG_KEYPAW_RGB_MATRIX)
     if (strcmp(name, "fx") == 0) {
         return ptag_matrix_load_effects(len, read_cb, cb_arg);
     }
-#endif
     if (strcmp(name, "oled") == 0) {
         legacy.seen = true;
         if (read_cb(cb_arg, &legacy.oled, MIN(len, sizeof(legacy.oled))) >= 0) {

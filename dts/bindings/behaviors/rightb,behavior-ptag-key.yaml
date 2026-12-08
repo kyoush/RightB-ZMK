@@ -1,4 +1,4 @@
-# Key for the Bluetooth-profile name editor (rightb_oled).
+# Key for the Bluetooth-profile name editor.
 # One parameter: a HID keycode (A, N1, SPACE, ...) or PTAG_EDIT (start editing).
 description: Profile name editor key
 

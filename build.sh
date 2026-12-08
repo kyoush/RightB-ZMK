@@ -13,5 +13,5 @@ docker compose run --rm \
         -- \
         -DZephyr_DIR=/workspaces/zmk/zephyr/share/zephyr-package/cmake \
         -DZMK_CONFIG=/workspaces/zmk-config/config \
-        -DZMK_EXTRA_MODULES="/workspaces/zmk-config;/workspaces/zmk/modules/zmk-rgbled-widget" \
+        -DZMK_EXTRA_MODULES="/workspaces/zmk-config;/workspaces/zmk/modules/zmk-rgbled-widget;/workspaces/zmk/modules/zmk-rgb-matrix" \
         -DSHIELD="rightb rgbled_adapter"

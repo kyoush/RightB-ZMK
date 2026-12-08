@@ -30,27 +30,18 @@
 #define PTAG_BOOTLOADER 0x000F0031
 #define PTAG_OUT_BLE 0x000F0021
 
-/* RGB keys of the System layer. 8 / U / I open the adjust mode (brightness / saturation / hue),
-   the same with both RGB implementations. rightb_matrix.overlay defines RIGHTB_MATRIX: with
-   zmk-rgb-matrix, 9 opens the speed of the effect, and Up / Down = brightness while the adjust
+/* RGB keys of the System layer (zmk-rgb-matrix, rightb_rgb.dtsi). 8 / U / I / 9 open the adjust mode
+   (brightness / saturation / hue / speed of the effect). Up / Down = brightness while the adjust
    mode is not open. */
 #define FN_RGB_8 &ptk PTAG_ADJ_BRT
 #define FN_RGB_U &ptk PTAG_ADJ_SAT
 #define FN_RGB_I &ptk PTAG_ADJ_HUE
-#ifdef RIGHTB_MATRIX
+#define FN_RGB_9 &ptk PTAG_ADJ_SPEED
 #define FN_RGB_TOG &rgb_matrix RGB_TOG
 /* Next effect, and its name on the OLED: while shown, Left / Right or the encoder step through. */
 #define FN_RGB_EFF &ptk PTAG_ADJ_EFFECT
 #define FN_UP &rgb_matrix RGB_BRI
 #define FN_DOWN &rgb_matrix RGB_BRD
-#define FN_RGB_9 &ptk PTAG_ADJ_SPEED
-#else
-#define FN_RGB_TOG &rgb_ug RGB_TOG
-#define FN_RGB_EFF &rgb_ug RGB_EFF
-#define FN_UP &trans
-#define FN_DOWN &trans
-#define FN_RGB_9 &trans
-#endif
 
 / {
     // Define a default keymap here.

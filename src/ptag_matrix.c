@@ -1,5 +1,5 @@
 /*
- * Adjust mode with zmk-rgb-matrix (rightb_matrix shield): read and change the brightness of the
+ * Adjust mode with zmk-rgb-matrix: read and change the brightness of the
  * matrix, the hue / saturation / speed of the selected effect, and which effect is selected.
  *
  * Changes go through the module's own behaviors (&rgb_matrix, &zone), so it repaints and saves as
@@ -31,7 +31,7 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #define ZONE_NODE DT_NODELABEL(zone)
 
-/* The effects of the zone, in the order of rightb_matrix.overlay. */
+/* The effects of the zone, in the order of rightb_rgb.dtsi. */
 static const struct device *const effects[] = {
     DT_FOREACH_CHILD_STATUS_OKAY_SEP(ZONE_NODE, DEVICE_DT_GET, (, ))};
 
@@ -240,7 +240,7 @@ void ptag_matrix_effect_info(int *index, int *count, char *name, size_t len) {
             continue;
         }
         *index = i;
-        /* The name is the node name in rightb_matrix.overlay: "fx_digital_rain" -> "Digital rain" */
+        /* The name is the node name in rightb_rgb.dtsi: "fx_digital_rain" -> "Digital rain" */
         const char *src = selected->name;
         if (strncmp(src, "fx_", 3) == 0) {
             src += 3;

@@ -1,8 +1,2 @@
 config SHIELD_RIGHTB
     def_bool $(shields_list_contains,rightb)
-
-config SHIELD_RIGHTB_OLED
-    def_bool $(shields_list_contains,rightb_oled)
-
-config SHIELD_RIGHTB_MATRIX
-    def_bool $(shields_list_contains,rightb_matrix)

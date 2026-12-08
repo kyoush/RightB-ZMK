@@ -42,6 +42,7 @@ ZMK CLIを使用してworkspaceを初期化し、`config/west.yml` に定義さ�
 現在使用している追加module：
 
 * [zmk-rgbled-widget](https://github.com/caksoylar/zmk-rgbled-widget)
+* [zmk-rgb-matrix](https://github.com/gudzpoz/zmk-rgb-matrix)(キーごとの RGB)
 
 ## ビルド
 
@@ -85,6 +86,10 @@ ZMK Studioを使用できる構成にしています。
 ```
 
 ZMKの設定ファイルは `config/` で管理しています。
+
+## 構成
+
+ファームウェアは 1 種類です。シールド `rightb` に、キーボード本体、キーごとの RGB(`rightb_rgb.dtsi`)、OLED(`rightb_oled.dtsi`)が入っています。
 
 ## RGB LED
 

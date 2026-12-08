@@ -6,10 +6,6 @@ config ZMK_KEYBOARD_NAME
 config SPI
     default y
 
-endif # SHIELD_RIGHTB
-
-if SHIELD_RIGHTB_OLED
-
 if ZMK_DISPLAY
 
 config I2C
@@ -37,4 +33,4 @@ endchoice
 
 endif # LVGL
 
-endif # SHIELD_RIGHTB_OLED
+endif # SHIELD_RIGHTB

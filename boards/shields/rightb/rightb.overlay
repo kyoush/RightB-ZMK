@@ -179,11 +179,8 @@
     };
 };
 
-/ {
-    chosen {
-        zmk,underglow = &led_strip;
-    };
-};
+#include "rightb_rgb.dtsi"
+#include "rightb_oled.dtsi"
 
 &uicr {
     nfct-pins-as-gpios;

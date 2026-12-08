@@ -1,18 +1,11 @@
-/* Per-key RGB の試作(zmk-rgb-matrix)。"rightb" と一緒に指定する。 */
+/* Per-key RGB(zmk-rgb-matrix)。 */
 
 #include <dt-bindings/keypaw/rgb_matrix.h>
 #include <dt-bindings/zmk/rgb.h>
 
-/* rightb.keymap の RGB キーを、このモジュールの操作に切り替える。 */
-#define RIGHTB_MATRIX
-
 #include "rightb_matrix_map.dtsi"
 
 / {
-    chosen {
-        /delete-property/ zmk,underglow;
-    };
-
     rgb_conditions {
         compatible = "keypaw,rgb-conditions";
 
@@ -33,7 +26,7 @@
         physical-layout = <&physical_layout0>;
         mapping = <RIGHTB_RGB_MAPPING>;
 
-        /* 今の underglow と同じく、起動時は消灯。上限は 100%。 */
+        /* 起動時は消灯。上限は 100%。 */
         max-brightness = <100>;
         initial-brightness = <20>;
 
